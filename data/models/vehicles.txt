@@ -1,0 +1,56 @@
+Alfa Romeo|145|147|156|159|166|Brera|Giulia|Giulietta|GT|MiTo|Spider|Stelvio|Tonale
+Aston Martin|DB9|DB11|DBX|Vantage
+Audi|A1|A2|A3|A4|A5|A6|A7|A8|Q2|Q3|Q4 e-tron|Q5|Q6 e-tron|Q7|Q8|e-tron|e-tron GT|R8|TT|80|100
+Bentley|Continental GT|Bentayga|Flying Spur
+BMW|1 Series|2 Series|3 Series|4 Series|5 Series|6 Series|7 Series|8 Series|i3|i4|i5|i7|i8|iX|X1|X2|X3|X4|X5|X6|X7|XM|Z3|Z4
+BYD|Atto 3|Dolphin|Han|Seal|Tang
+Cadillac|CTS|Escalade
+Chevrolet|Aveo|Camaro|Captiva|Corvette|Cruze|Epica|Lacetti|Matiz|Orlando|Spark|Tahoe|Trax|Volt
+Chrysler|300C|Pacifica|PT Cruiser|Voyager
+Citroën|AX|BX|Berlingo|C1|C2|C3|C3 Aircross|C3 Picasso|C4|C4 Cactus|C4 Picasso|C5|C5 Aircross|C6|C8|C-Elysée|Jumper|Jumpy|Saxo|Xantia|Xsara|Xsara Picasso|ZX
+Cupra|Ateca|Born|Formentor|Leon
+Dacia|Dokker|Duster|Jogger|Lodgy|Logan|Sandero|Spring
+Daewoo|Lanos|Matiz|Nexia
+Daihatsu|Cuore|Sirion|Terios
+Dodge|Caliber|Challenger|Charger|Durango|Journey|Ram
+DS|3|4|5|7 Crossback|9
+Ferrari|458 Italia|488|California|Roma|F8 Tributo
+Fiat|126|500|500e|500L|500X|Bravo|Doblo|Ducato|Egea|Fiorino|Freemont|Grande Punto|Linea|Multipla|Panda|Punto|Scudo|Stilo|Tipo|Uno
+Ford|B-Max|C-Max|Edge|Escort|Explorer|Fiesta|Focus|Fusion|Galaxy|Ka|Kuga|Mondeo|Mustang|Mustang Mach-E|Puma|Ranger|S-Max|Sierra|Tourneo Connect|Transit|Transit Connect|Transit Custom|F-150
+Honda|Accord|Civic|CR-V|CR-Z|e|FR-V|HR-V|Insight|Jazz|Prelude|S2000
+Hyundai|Accent|Atos|Bayon|Coupe|Elantra|Getz|i10|i20|i30|i40|Ioniq|Ioniq 5|Ioniq 6|ix20|ix35|Kona|Santa Fe|Sonata|Tucson|Veloster
+Infiniti|FX|Q50
+Isuzu|D-Max
+Iveco|Daily
+Jaguar|E-Pace|F-Pace|F-Type|I-Pace|S-Type|X-Type|XE|XF|XJ
+Jeep|Avenger|Cherokee|Compass|Grand Cherokee|Patriot|Renegade|Wrangler
+Kia|Carens|Carnival|Ceed|EV6|EV9|Niro|Optima|Picanto|ProCeed|Rio|Sorento|Soul|Sportage|Stinger|Stonic|Venga|XCeed
+Lada|Niva|Vesta|2101|2107
+Lamborghini|Aventador|Gallardo|Huracan|Urus
+Lancia|Delta|Ypsilon
+Land Rover|Defender|Discovery|Discovery Sport|Freelander|Range Rover|Range Rover Evoque|Range Rover Sport|Range Rover Velar
+Lexus|CT|ES|GS|IS|LS|NX|RX|UX
+Maserati|Ghibli|GranTurismo|Levante|Quattroporte
+Mazda|2|3|5|6|323|626|CX-3|CX-30|CX-5|CX-60|CX-7|MX-5|MX-30|RX-8
+Mercedes-Benz|A-Class|B-Class|C-Class|CLA|CLS|E-Class|EQA|EQB|EQC|EQE|EQS|G-Class|GLA|GLB|GLC|GLE|GLK|GLS|M-Class|S-Class|SL|SLK|Sprinter|V-Class|Vito|190|CLK
+MG|MG4|HS|ZS
+MINI|Cooper|Clubman|Countryman|Paceman
+Mitsubishi|ASX|Carisma|Colt|Eclipse Cross|Galant|L200|Lancer|Outlander|Pajero|Space Star
+Nissan|Almera|Ariya|GT-R|Juke|Leaf|Micra|Murano|Navara|Note|Pathfinder|Patrol|Primera|Pulsar|Qashqai|X-Trail|350Z|370Z
+Opel|Adam|Agila|Antara|Astra|Cascada|Combo|Corsa|Crossland|Frontera|Grandland|Insignia|Kadett|Meriva|Mokka|Movano|Omega|Signum|Tigra|Vectra|Vivaro|Zafira
+Peugeot|106|107|108|206|207|208|301|306|307|308|309|405|406|407|408|508|607|807|2008|3008|4007|5008|Boxer|Expert|Partner|RCZ|Rifter
+Polestar|2|3|4
+Porsche|911|Boxster|Cayenne|Cayman|Macan|Panamera|Taycan
+Renault|5|19|Captur|Clio|Espace|Fluence|Kadjar|Kangoo|Koleos|Laguna|Master|Megane|Megane E-Tech|Modus|Scenic|Talisman|Trafic|Twingo|Zoe|Austral|Arkana
+Rolls-Royce|Cullinan|Ghost|Phantom
+Saab|9-3|9-5|900
+SEAT|Alhambra|Altea|Arona|Ateca|Cordoba|Exeo|Ibiza|Leon|Mii|Tarraco|Toledo
+Škoda|105|120|Citigo|Enyaq|Fabia|Favorit|Felicia|Kamiq|Karoq|Kodiaq|Octavia|Rapid|Roomster|Scala|Superb|Yeti
+smart|Forfour|Fortwo
+SsangYong|Korando|Rexton|Tivoli
+Subaru|BRZ|Forester|Impreza|Legacy|Outback|WRX|XV
+Suzuki|Alto|Baleno|Grand Vitara|Ignis|Jimny|S-Cross|Splash|Swift|SX4|Vitara|Wagon R
+Tesla|Model 3|Model S|Model X|Model Y|Cybertruck|Roadster
+Toyota|Auris|Avensis|Aygo|bZ4X|C-HR|Camry|Celica|Corolla|GT86|Hilux|Land Cruiser|Mirai|Prius|Prius+|Proace|RAV4|Supra|Verso|Yaris|Yaris Cross
+Volkswagen|Amarok|Arteon|Beetle|Bora|Caddy|Caravelle|CC|Crafter|Fox|Golf|Golf Plus|ID.3|ID.4|ID.5|ID.7|ID. Buzz|Jetta|Lupo|Multivan|Passat|Phaeton|Polo|Scirocco|Sharan|T-Cross|T-Roc|Taigo|Tiguan|Touareg|Touran|Transporter|Up
+Volvo|240|850|C30|C40|C70|EX30|EX90|S40|S60|S80|S90|V40|V50|V60|V70|V90|XC40|XC60|XC70|XC90
