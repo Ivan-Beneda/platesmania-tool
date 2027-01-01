@@ -35,20 +35,24 @@ const STAT_LABELS = [
 ];
 const STATE_SK = { stopped: "Vypnuté", idle: "Pripravené", running: "Prebieha", paused: "Pozastavené", waiting_user: "Čaká na vás", waiting_rate: "Čaká (limit)", error: "Chyba" };
 
-function uploadControls(u, stats) {
+function uploadControls(u, stats, preparing) {
   const active = ["running", "waiting_user", "waiting_rate"].includes(u.state);
+  const batch = !!(preparing || u.batch?.active);
   const paused = u.state === "paused";
-  for (const id of ["upLogin", "upInspect", "upTest", "saveUpCfg", "mapSave"]) $("#" + id).disabled = active;
-  $("#upClose").disabled = active || !u.browser_open;
-  $("#upStart").disabled = active || paused || !stats.queued;
-  $("#upResume").disabled = !paused || !stats.queued;
+  for (const id of ["upLogin", "upInspect", "upTest", "saveUpCfg", "mapSave"]) $("#" + id).disabled = active || batch;
+  $("#upClose").disabled = active || batch || !u.browser_open;
+  $("#upStart").disabled = active || paused || batch || !stats.queued;
+  $("#upResume").disabled = !paused || (!stats.queued && !u.batch?.active);
   $("#upPause").disabled = !active || !(u.current_id || u.state === "waiting_rate");
   $("#upStop").disabled = !active && !paused;
   $("#upSkip").disabled = !u.current_id;
-  $("#qClear").disabled = !stats.queued;
-  $("#qFailed").disabled = !stats.upload_failed;
-  $("#qApproved").disabled = !stats.approved;
-  $("#queueGuide").textContent = u.current_id ? `Pracujem s fotkou #${u.current_id} · ${u.current_plate || ""}`
+  $("#qClear").disabled = batch || !stats.queued;
+  $("#qFailed").disabled = batch || !stats.upload_failed;
+  $("#qApproved").disabled = batch || !stats.approved;
+  $("#approveConf").disabled = batch;
+  $$("#bulk button, #checkList button").forEach(el => el.disabled = batch);
+  $("#queueGuide").textContent = batch ? (paused ? "Dávku obnovíte tlačidlom Pokračovať." : "Automaticky sa nahrávajú iba schválené fotky z vybraného priečinka.")
+    : u.current_id ? `Pracujem s fotkou #${u.current_id} · ${u.current_plate || ""}`
     : stats.queued ? (paused ? "Fronta je pozastavená. Po kontrole kliknite na Pokračovať." : "Fotky sú vo fronte. Nahrávanie spustíte tlačidlom Štart.")
     : stats.upload_check ? "Skontrolujte položky v časti Na overenie."
     : stats.upload_failed ? "Skontrolujte chyby a opravte údaje pred opakovaním."
@@ -93,14 +97,14 @@ async function poll() {
       .map(([k, l]) => `<div class="stat"><b>${s.stats[k] ?? 0}</b><span>${l}</span></div>`).join("") +
       `<div class="stat"><b>${s.upload.hour}/${s.upload.max_per_hour}</b><span>za hodinu</span></div><div class="stat"><b>${s.upload.day}/${s.upload.max_per_day}</b><span>za 24 h</span></div>`;
     const u = s.upload;
-    uploadControls(u, s.stats);
+    uploadControls(u, s.stats, s.busy && j?.result?.publish);
     $("#upState").innerHTML = `<span class="pill ${u.state}">${STATE_SK[u.state] || u.state}</span> <span>${esc(u.message)}</span>` +
       (u.next_in != null ? ` <span class="muted">· ďalšia o ${fmtSec(u.next_in)}</span>` : "") +
       (u.want === "pause" && u.state !== "paused" ? ` <span class="badge warn">pozastavujem</span>` : "") +
       `<span class="muted" style="margin-left:auto">${u.auto_submit ? "režim: automatické odosielanie" : "režim: vyplní a čaká na vaše Odoslať"}</span>`;
     const logEl = $("#upLog"); const atBottom = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 10;
     logEl.textContent = u.log.join("\n"); if (atBottom) logEl.scrollTop = logEl.scrollHeight;
-    $("#topstatus").textContent = s.busy ? "Spracúvam" : u.current_id ? "Nahrávanie" : "Pripojené";
+    $("#topstatus").textContent = s.busy ? "Spracúvam" : u.batch?.paused ? "Pozastavené" : u.current_id || u.batch?.active ? "Nahrávanie" : "Pripojené";
     $("#topstatus").classList.remove("offline");
     $("#queueCount").textContent = s.stats.queued;
     $("#queueCount").hidden = !s.stats.queued;
@@ -212,6 +216,7 @@ function card(r) {
     <div class="imgwrap"><img loading="lazy" src="/api/photos/${r.id}/thumb?v=${encodeURIComponent(r.mtime)}" alt="Fotka #${r.id}"><div class="badges">${badges.join("")}</div>
       <input type="checkbox" class="selbox" aria-label="Vybrať fotku #${r.id}" ${selected.has(r.id) ? "checked" : ""}></div>
     ${r.bbox ? `<img class="plateimg" loading="lazy" src="/api/photos/${r.id}/plate?v=${encodeURIComponent(r.bbox)}">` : ""}
+    ${r.review === "pending" && r.upload_status === "none" && r.upload_error ? `<div class="heldReason">${esc(r.upload_error)}</div>` : ""}
     <div class="body">
       <label class="full"><span>ŠPZ <span class="plate-conf"></span></span> ${r.plate_alt ? `<span class="alt" data-alt="${esc(r.plate_alt)}">Ďalší návrh · ${esc(r.plate_alt)}</span>` : ""}
         <input class="plate" data-f="plate" value="${esc(r.plate)}"></label>
@@ -572,7 +577,7 @@ $("#shutdown").onclick = async () => {
   await api("POST", "/api/shutdown");
   clearTimeout(poll.timer);
   poll.stopped = true;
-  $("main").innerHTML = '<div class="card"><h2>Aplikácia je vypnutá</h2>Teraz môžete zavrieť kartu. Aplikáciu opäť spustíte cez start.bat.</div>';
+  $("main").innerHTML = '<div class="card"><h2>Aplikácia je vypnutá</h2>Teraz môžete zavrieť kartu. Aplikáciu opäť spustíte cez ikonu PlatesMania Tool alebo súbor start.bat.</div>';
   $("header").classList.add("hidden");
   $("#jobbar").classList.add("hidden");
 };

@@ -65,6 +65,38 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(len(self.server.history(10)), 1)
         self.assertEqual(db.get(1)["upload_status"], "done")
 
+    def test_batch_crash_recovery_does_not_change_manual_queue(self):
+        db.update(1, upload_status="queued", upload_error=db.BATCH_MARKER)
+        db.update(2, upload_status="queued")
+        db.update(3, upload_status="uploading")
+        db.init()
+        self.assertEqual((db.get(1)["upload_status"], db.get(1)["review"]), ("none", "pending"))
+        self.assertEqual(db.stats()["held"], 1)
+        self.assertEqual(db.get(2)["upload_status"], "queued")
+        self.assertEqual(db.get(3)["upload_status"], "check")
+        self.assertEqual([r["id"] for r in self.server.photos(view="held")["rows"]], [1])
+        self.server.patch_photo(1, {"review": "ok"})
+        self.assertEqual(db.stats()["held"], 0)
+
+    def test_active_batch_protects_queue(self):
+        db.update(1, upload_status="queued", upload_error=db.BATCH_MARKER)
+        with patch.object(self.server.uploader, "batch_active", return_value=True):
+            for fn, args in [(self.server.enqueue, [{"mode": "unqueue"}]),
+                             (self.server.patch_photo, [1, {"model": "Panda"}]),
+                             (self.server.put_config, [{"upload": {"auto_submit": True}}]),
+                             (self.server.approve_confident, [])]:
+                with self.assertRaises(HTTPException) as exc:
+                    fn(*args)
+                self.assertEqual(exc.exception.status_code, 409)
+        self.assertEqual(db.get(1)["upload_status"], "queued")
+
+    def test_publish_requires_explicit_folder_and_origin(self):
+        for body in [{"ids": [1], "publish": True}, {"folder": ".", "publish": "false"},
+                     {"files": ["a.jpg"], "publish": True}, {"incomplete": True, "publish": True},
+                     {"folder": ".", "publish": True}]:
+            with self.assertRaises(HTTPException):
+                self.server.automate({"mode": "local", **body})
+
     def test_config_preserves_last_valid_settings(self):
         self.server.put_config({"jpeg_quality": 86})
         self.assertEqual(json.loads(config.CONFIG_PATH.read_text("utf-8")), config.cfg.data)

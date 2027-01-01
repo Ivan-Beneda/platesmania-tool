@@ -1,6 +1,7 @@
 """Spustenie: uv run python -m app.main"""
 from __future__ import annotations
 
+import os
 import socket
 import sys
 import threading
@@ -13,6 +14,11 @@ HOST, PORT = "127.0.0.1", 8765
 
 
 def main() -> None:
+    # pythonw.exe nemá konzolu. Uvicorn aj knižnice modelov očakávajú textové prúdy.
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
     url = f"http://{HOST}:{PORT}/"
     show = "--no-browser" not in sys.argv
     listener = socket.socket()

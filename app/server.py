@@ -10,6 +10,7 @@ import threading
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -59,7 +60,7 @@ def status():
 def shutdown(request: Request):
     if request.headers.get("origin") != str(request.base_url).rstrip("/") or not hasattr(app.state, "server"):
         raise HTTPException(403, "Server možno vypnúť len z aplikácie.")
-    if jobs.busy() or uploader.state in ("running", "waiting_user", "waiting_rate"):
+    if jobs.busy() or uploader.batch_active() or uploader.state in ("running", "waiting_user", "waiting_rate"):
         raise HTTPException(409, "Najprv ukončite spracovanie fotiek alebo nahrávanie.")
     app.state.server.should_exit = True
     return {"ok": True}
@@ -82,8 +83,10 @@ def makes():
 # ---------------- úlohy ----------------
 def _start(name, fn, *a, **kw):
     with _work_lock:
-        if uploader.state in ("running", "waiting_user", "waiting_rate"):
+        if uploader.batch_active() or uploader.state in ("running", "waiting_user", "waiting_rate"):
             raise HTTPException(409, "Najprv dokončite alebo zastavte nahrávanie.")
+        if kw.get("publish") and uploader.state == "paused":
+            raise HTTPException(409, "Najprv zastavte alebo dokončite pozastavené nahrávanie.")
         if not jobs.start(name, fn, *a, **kw):
             raise HTTPException(409, "Už beží iná úloha – počkajte alebo ju zrušte.")
     return {"ok": True}
@@ -105,8 +108,19 @@ def focus(pid: int):
 
 
 @app.post("/api/automation")
-def automate(body: dict = Body(...)):
+def automate(body: dict = Body(...), request: Request = None):
     mode = body.get("mode")
+    publish = body.get("publish", False)
+    if type(publish) is not bool or (publish and "folder" not in body):
+        raise HTTPException(400, "Automaticky možno nahrať len výslovne vybraný priečinok.")
+    if publish:
+        if (request is None or request.url.hostname not in ("localhost", "127.0.0.1", "::1") or
+                request.headers.get("origin") != str(request.base_url).rstrip("/")):
+            raise HTTPException(403, "Nahrávanie spustite z miestnej aplikácie.")
+        target = urlsplit(cfg["upload"]["base_url"])
+        if (target.hostname not in ("localhost", "127.0.0.1", "::1") and
+                (target.scheme != "https" or target.hostname not in ("platesmania.com", "www.platesmania.com"))):
+            raise HTTPException(400, "Automatické nahrávanie vyžaduje stránku PlatesMania.")
     if mode not in ("local", "ai"):
         raise HTTPException(400, "Vyberte režim spracovania.")
     if sum(k in body for k in ("ids", "folder", "files", "incomplete")) != 1:
@@ -124,8 +138,9 @@ def automate(body: dict = Body(...)):
         raise HTTPException(400, "Vyberte existujúci priečinok.")
     if "recursive" in body and ("folder" not in body or type(body["recursive"]) is not bool):
         raise HTTPException(400, "Neplatná voľba podpriečinkov.")
-    return _start("Počítač + AI" if mode == "ai" else "Lokálne spracovanie", automation.run,
-                  mode, ids, folder, files, body.get("recursive", True))
+    name = "Počítač + AI" if mode == "ai" else "Lokálne spracovanie"
+    return _start("Priečinok → PlatesMania" if publish else name, automation.run,
+                  mode, ids, folder, files, body.get("recursive", True), publish=publish)
 
 
 @app.post("/api/pick-files")
@@ -257,7 +272,11 @@ def patch_photo(pid: int, body: dict = Body(...)):
         raise HTTPException(404)
     if r["upload_status"] == "uploading":
         raise HTTPException(409, "Práve nahrávanú fotku nemožno upraviť.")
+    if r["upload_status"] == "queued" and uploader.batch_active():
+        raise HTTPException(409, "Fotka už čaká v aktívnej dávke. Pred úpravou ju zastavte.")
     upd = _edits(body, r)
+    if r["upload_status"] == "none" and upd.get("review") == "ok":
+        upd["upload_error"] = None
     if r["upload_status"] == "queued" and _dequeue(upd):
         upd["upload_status"] = "none"
     db.update(pid, **upd)
@@ -265,8 +284,17 @@ def patch_photo(pid: int, body: dict = Body(...)):
 
 
 def _allow_edits():
-    if jobs.busy() and jobs.current.phase:
+    if jobs.busy() and (jobs.current.phase or _publishing()):
         raise HTTPException(409, "Počkajte, kým sa dokončí spracovanie fotiek.")
+
+
+def _publishing():
+    return jobs.busy() and jobs.current.publishing
+
+
+def _allow_queue_changes():
+    if _publishing() or uploader.batch_active():
+        raise HTTPException(409, "Najprv dokončite alebo zastavte automatické nahrávanie priečinka.")
 
 
 def _dequeue(fields: dict) -> bool:
@@ -292,6 +320,7 @@ def _resolve_scope(body: dict) -> tuple[str, list]:
 def bulk(body: dict = Body(...)):
     """Hromadná zmena – napr. lokalita pre všetky fotky z jedného výletu."""
     _allow_edits()
+    _allow_queue_changes()
     where, params = _resolve_scope(body)
     s = _edits(body.get("set"))
     s["updated_at"] = db.now()
@@ -305,8 +334,10 @@ def bulk(body: dict = Body(...)):
 @app.post("/api/photos/approve-confident")
 def approve_confident():
     _allow_edits()
+    _allow_queue_changes()
     r = cfg["recognition"]
     n = db.x("""UPDATE photos SET review='ok' WHERE review='pending' AND stage='analyzed' AND plate<>''
+               AND COALESCE(upload_error,'')=''
                AND plate_country<>'' AND plate_conf>=? AND country_conf>=? AND (plate_alt IS NULL OR plate_alt='')
                AND (dup_kind IS NULL OR dup_kind='same_plate')""", (r["min_plate_conf"], max(0.8, r["min_country_conf"])))
     return {"updated": n}
@@ -387,6 +418,7 @@ def _eligible() -> str:
 
 @app.post("/api/upload/enqueue")
 def enqueue(body: dict = Body(default={})):
+    _allow_queue_changes()
     mode = body.get("mode", "approved")
     if mode == "unqueue":
         return {"updated": db.x("UPDATE photos SET upload_status='none' WHERE upload_status='queued'")}
@@ -401,6 +433,7 @@ def enqueue(body: dict = Body(default={})):
 @app.post("/api/upload/resolve")
 def resolve(body: dict = Body(...)):
     """Položky 'check' (prerušené počas odosielania) – používateľ potvrdí, či sa nahrali."""
+    _allow_queue_changes()
     pid = body.get("id")
     if type(pid) is not int or type(body.get("done")) is not bool:
         raise HTTPException(400, "Vyberte fotku a výsledok overenia.")
@@ -419,6 +452,8 @@ def upload_cmd(cmd: str, body: dict = Body(default={})):
     if cmd not in ("login", "inspect", "test_fill", "start", "resume", "pause", "stop", "skip", "close"):
         raise HTTPException(400)
     with _work_lock:
+        if _publishing() and cmd not in ("pause", "stop", "skip"):
+            raise HTTPException(409, "Prebieha spracovanie priečinka.")
         if jobs.busy() and cmd in ("start", "resume", "test_fill"):
             raise HTTPException(409, "Počkajte na dokončenie spracovania.")
         if "manual_id" in body:
@@ -457,7 +492,7 @@ def get_config():
 
 @app.put("/api/config")
 def put_config(body: dict = Body(...)):
-    if jobs.busy() or uploader.state in ("running", "waiting_user", "waiting_rate"):
+    if jobs.busy() or uploader.batch_active() or uploader.state in ("running", "waiting_user", "waiting_rate"):
         raise HTTPException(409, "Počkajte na dokončenie úlohy alebo pozastavte nahrávanie.")
     if body.get("data_dir", cfg["data_dir"]) != cfg["data_dir"]:
         raise HTTPException(400, "Priečinok databázy môžete zmeniť v config.json pri vypnutej aplikácii.")

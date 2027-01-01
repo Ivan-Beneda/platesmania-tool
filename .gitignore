@@ -1,6 +1,11 @@
 # Osobná konfigurácia, fotky, stav spracovania a profil prehliadača patria na daný počítač.
 /config.json
 /config.json.*
+/build/
+/dist/
+/releases/
+*.exe
+*.zip
 /.env*
 /.venv/
 __pycache__/

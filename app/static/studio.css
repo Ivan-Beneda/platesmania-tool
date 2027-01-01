@@ -91,6 +91,21 @@ h2 {font-size: 17px; font-weight: 660; letter-spacing: -.35px}
 #overview.attention,#activeUpload {background:#fff8e9; color:#804610}
 #activeUpload {flex-wrap:wrap}
 #activeUpload>div {flex:1 1 270px}
+.folder-action {border-bottom:1px solid #e6ebf4; margin:0 0 12px; padding:0 0 12px}
+#addFolder {display:flex; align-items:center; justify-content:center; width:100%; min-height:46px; gap:9px; font-size:14px}
+#folderHelp {font-size:13px; margin:9px 0 4px; color:#465670}
+.folder-action label {display:flex; align-items:center; gap:7px; color:#465670; font-size:13px}
+.folder-action input {margin:0; accent-color:var(--acc)}
+#heldPhotos, #batchReview {color:#925410; border-color:#eed6af; background:#fff9ee}
+#batchInfo {display:flex; align-items:center; flex-wrap:wrap; padding:14px 18px; border-radius:14px; margin-bottom:16px;
+  background:#e9f1ff; color:#173d85; border:1px solid #d5e4fe; gap:12px}
+#batchInfo>div {flex:1 1 320px}
+#batchBar {accent-color:#2160de; height:12px; flex:1 1 160px; max-width:280px}
+#batchFigures {font-variant-numeric:tabular-nums; font-size:13px; margin-top:3px}
+#holdReason,.heldReason {padding:9px 12px; margin:10px 0 0; border-radius:8px; background:#fff5e3; color:#8a5010; font-size:13px}
+.heldReason {margin:10px 12px 0}
+.run-actions button {min-height:36px; font-size:13px; padding:8px}
+#tab-home #process svg {width:13px; height:13px}
 #carFields {margin-top:15px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px}
 #results label {display:block; color:#465670; font-size:13px; font-weight:570}
 #results input, #results select, #results textarea {display:block; width:100%; padding:8px 10px; font: 14px/1.4 "Segoe UI",system-ui,sans-serif; height:40px; margin-top:5px; color:var(--text); background:#fcfdff}
@@ -127,8 +142,7 @@ h2 {font-size: 17px; font-weight: 660; letter-spacing: -.35px}
   main {padding:22px}
   .work-grid {gap:16px; grid-template-columns:minmax(0,1fr) 399px}
   .work-card {padding:18px}
-  .viewer-foot {gap:12px}
-  .viewer-foot {flex-wrap:wrap}
+  .viewer-foot {gap:12px; flex-wrap:wrap}
   #matched {order:4; flex-basis:100%}
 }
 @media(max-width:900px) {
@@ -154,6 +168,8 @@ h2 {font-size: 17px; font-weight: 660; letter-spacing: -.35px}
   .work-head h1 {font-size:22px}
   .add-actions {width:100%}
   .add-actions button {flex:1}
+  #addFolder {font-size:13px}
+  #batchBar {max-width:100%; flex-basis:100%}
   .viewer-head, .viewer-foot {padding-inline:12px; gap:7px}
   .modes button {grid-template-columns:1fr; padding:10px}
   #tab-home .modes svg {width:19px; height:19px; margin-bottom:5px}

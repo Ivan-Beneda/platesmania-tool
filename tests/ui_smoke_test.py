@@ -17,7 +17,7 @@ from playwright.sync_api import expect, sync_playwright
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 
-def check_ui(url: str, out: Path | None) -> None:
+def check_ui(url: str, out: Path | None, folder: Path) -> None:
     errors, writes = [], []
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
@@ -162,6 +162,22 @@ def check_ui(url: str, out: Path | None) -> None:
             page.click("#preparePhoto")
         assert "Pripojiť fotku" in prompt.value.message
         assert not page.request.get(url + "api/status").json()["upload"]["browser_open"]
+        # Výber priečinka je posledným krokom pred automatickým spustením.
+        page.route("**/api/pick-folder", lambda route: route.fulfill(json={"folder": str(folder)}))
+        page.uncheck("#publishRecursive")
+        with page.expect_request("**/api/automation") as req:
+            page.click("#addFolder")
+        assert req.value.post_data_json == {"folder": str(folder), "mode":"ai", "publish": True, "recursive": False}
+        expect(page.locator("#batchFigures")).to_contain_text("Na kontrolu 1")
+        expect(page.locator("#holdReason")).to_be_visible()
+        assert photo(1)["upload_status"] == "queued"
+        assert photo(3)["review"] == "pending" and photo(3)["upload_status"] == "none"
+        screenshot("batch")
+        page.click("#batchReview")
+        expect(page.locator("#view")).to_have_value("held")
+        expect(cards).to_have_count(1)
+        expect(cards.first.locator(".heldReason")).to_contain_text("ŠPZ")
+        assert not page.request.get(url + "api/status").json()["upload"]["browser_open"]
         browser.close()
     assert not errors, errors
     assert not row["plate"] and row["date_src"] == "manual", (row["plate"], row["date_src"], writes)
@@ -219,7 +235,10 @@ def main():
                 if not thread.is_alive() or time.monotonic() > deadline:
                     raise RuntimeError("Testovací server sa nespustil.")
                 time.sleep(0.05)
-            check_ui(f"http://127.0.0.1:{port}/", out)
+            folder = root / "test folder"
+            folder.mkdir()
+            Image.new("RGB", (800, 600), "#436B8C").save(folder / "test.jpg")
+            check_ui(f"http://127.0.0.1:{port}/", out, folder)
         finally:
             server.should_exit = True
             thread.join(timeout=10)

@@ -3,6 +3,7 @@
 Spustenie:  uv run python tests/uploader_mock_test.py
 """
 import gc
+import hashlib
 import http.server
 import re
 import sys
@@ -49,8 +50,10 @@ class H(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         fields = dict(re.findall(rb'name="(\w+)"\r\n\r\n([^\r]*)\r\n', data))
-        has_file = b'filename="' in data and len(data) > 5000
-        RECEIVED.append({k.decode(): v.decode() for k, v in fields.items()} | {"file": has_file})
+        file = re.search(rb'filename="[^"]+"\r\nContent-Type: [^\r]+\r\n\r\n(.*?)\r\n--', data, re.S)
+        has_file = bool(file and file[1].startswith(b"\xff\xd8") and file[1].endswith(b"\xff\xd9"))
+        digest = hashlib.sha256(file[1]).hexdigest() if file else None
+        RECEIVED.append({k.decode(): v.decode() for k, v in fields.items()} | {"file": has_file, "sha256": digest})
         self.send_response(303)
         self.send_header("Location", self.server.location)
         self.end_headers()
@@ -109,6 +112,90 @@ def check_dynamic_form(base_url, photo):
         assert tool._photo_date(page, form, data, "08.03.2026")
         assert year.input_value() == "2025" and requests == ["GET"]
         browser.close()
+
+
+def check_batch(uploader, db, up, srv, folder):
+    from PIL import Image
+
+    def add(n, *, marker=True, ext="jpg"):
+        src = Path(folder) / f"photo-{n}.{ext}"
+        Image.new("RGB", (800, 600), (20 * n, 25, 30)).save(src)
+        digest = hashlib.sha256(src.read_bytes()).hexdigest()
+        db.x("""INSERT INTO photos(src_path, stage, plate, plate_country, make, model, sha256,
+                review, upload_status, upload_error, out_path)
+                VALUES (?, 'analyzed', ?, 'SK', 'Škoda', 'Citigo', ?, 'ok', 'queued', ?, ?)""",
+             (str(src), f"AA{n:03}BB", digest, db.BATCH_MARKER if marker else None, str(stale)))
+        return db.q1("SELECT * FROM photos WHERE src_path=?", (str(src),))
+
+    assert uploader.command("stop")
+    assert not uploader.batch_active()
+    uploader._attention = lambda: None
+    up.update(auto_submit=False, max_per_hour=30, min_interval_s=0, success_url_regex="")
+    srv.location = "/sk/nomer1010"
+    initial = len(RECEIVED)
+    stale = Path(folder) / "stale.jpg"
+    unrelated = add(1, marker=False)
+    changed_src, changed_fields, invalid, valid = [add(i) for i in range(2, 6)]
+    reset = add(9)
+    Image.new("RGB", (800, 600), "red").save(stale)
+    Path(changed_src["src_path"]).write_bytes(stale.read_bytes())
+    db.update(changed_fields["id"], model="Fabia")
+    srv.form = FORM.replace("</form>", """<input name="mandatory" id="mandatory">
+        <script>nomer.addEventListener("input", () => mandatory.required = nomer.value === "AA004BB");
+          model.onchange = () => { if (nomer.value === "AA009BB") nomer.value = "AA099BB"; };
+        </script></form>""")
+    assert not uploader.command("batch", batch_rows=[])
+    assert not uploader.command("batch", batch_rows=[valid, valid])
+    assert uploader.command("batch", batch_rows=[changed_src, changed_fields, invalid, reset, valid])
+    assert uploader.batch_active() and uploader.status()["auto_submit"] and not up["auto_submit"]
+    result = wait_state(uploader, "idle", timeout=30)["batch"]
+    assert result["total"] == 5 and result["remaining"] == 0 and result["done"] == 1, result
+    assert not result["active"] and not result["stopped"] and not uploader.status()["auto_submit"]
+    assert result["review_ids"] == [r["id"] for r in (changed_src, changed_fields, invalid, reset)], result
+    assert "plate" in db.get(reset["id"])["upload_error"]
+    for pid in result["review_ids"]:
+        row = db.get(pid)
+        assert row["review"] == "pending" and row["upload_status"] == "none" and row["upload_error"]
+    assert len(RECEIVED) == initial + 1 and RECEIVED[-1]["sha256"] == valid["sha256"]
+    assert db.get(unrelated["id"]) == unrelated
+
+    # Prerušená dávka pri ručnom overení pokračuje len v pôvodnom výbere.
+    pending = add(6, ext="png")
+    srv.form = FORM.replace("</form>", '<div class="h-captcha"></div></form>')
+    assert uploader.command("batch", batch_rows=[pending])
+    wait_state(uploader, "waiting_user")
+    assert uploader.command("pause")
+    paused = wait_state(uploader, "paused")["batch"]
+    assert paused["active"] and paused["paused"] and paused["remaining"] == 1
+    assert db.get(pending["id"]) == pending
+    assert not uploader.command("start") and not uploader.command("resume", manual_id=unrelated["id"])
+    srv.form = FORM
+    assert uploader.command("resume")
+    assert wait_state(uploader, "idle")["batch"]["done"] == 1
+    assert len(RECEIVED) == initial + 2 and RECEIVED[-1]["nomer"] == pending["plate"] and RECEIVED[-1]["file"]
+
+    # Po nejasnej odpovedi sa už odoslaná položka nikdy neopakuje.
+    uncertain = add(7)
+    srv.location = "/unknown"
+    assert uploader.command("batch", batch_rows=[uncertain])
+    result = wait_state(uploader, "idle")["batch"]
+    assert result["check_ids"] == [uncertain["id"]] and db.get(uncertain["id"])["upload_status"] == "check"
+    assert not uploader.command("resume") and len(RECEIVED) == initial + 3
+    assert uploader.command("batch", batch_rows=[uncertain])
+    assert wait_state(uploader, "idle")["batch"]["check"] == 1 and len(RECEIVED) == initial + 3
+
+    # Po zastavení nesmie bežná fronta prevziať zvyšok dávky.
+    up["max_per_hour"] = 1
+    stopped = add(8)
+    assert uploader.command("batch", batch_rows=[stopped])
+    wait_state(uploader, "waiting_rate")
+    assert uploader.command("pause")
+    wait_state(uploader, "paused")
+    assert uploader.command("stop")
+    result = wait_state(uploader, "idle")["batch"]
+    assert not result["active"] and result["stopped"] and result["review_ids"] == [stopped["id"]]
+    assert db.get(stopped["id"])["upload_status"] == "none"
+    assert db.get(unrelated["id"]) == unrelated and len(RECEIVED) == initial + 3
 
 
 def main():
@@ -226,7 +313,8 @@ def main():
                 assert uploader.command("start")
                 wait_state(uploader, "paused")
                 assert db.get(1)["upload_status"] == "failed" and len(RECEIVED) == 3
-            print("OK: lokálny formulár, dynamické polia, fronta, chyby, ručný režim aj limity.")
+            check_batch(uploader, db, up, srv, tmp)
+            print("OK: lokálny formulár, dynamické polia, fronta, chyby, dávky, ručný režim aj limity.")
         finally:
             uploader.shutdown()
             db.conn().close()

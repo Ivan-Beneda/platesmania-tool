@@ -6,3 +6,5 @@
 *.html text eol=lf
 *.md text eol=lf
 *.lock text eol=lf
+*.ps1 text eol=crlf
+*.cs text eol=lf

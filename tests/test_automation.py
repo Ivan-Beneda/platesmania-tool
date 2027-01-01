@@ -217,6 +217,29 @@ class AutomationTest(unittest.TestCase):
             self.server.automate({"mode": "local", "ids": [pid]})
         self.assertEqual(db.get(pid), before)
 
+    def test_rejected_batch_returns_approval_to_pending(self):
+        self._image()
+        self.vehicle.predict.return_value["confidence"] = .96
+        with patch.object(self.server.uploader, "command", return_value=False) as cmd:
+            with self.assertRaisesRegex(RuntimeError, "Nahrávanie sa nespustilo"):
+                self.automation.run(self.job, "local", folder=str(self.root), publish=True)
+            self.assertEqual(cmd.call_args.args, ("batch",))
+        self.assertEqual((db.get(1)["review"], db.get(1)["upload_status"]), ("pending", "none"))
+        self.assertEqual(self.job.result["review"], 1)
+        self.assertEqual(db.stats()["held"], 1)
+
+    def test_ai_fallback_never_publishes_without_second_opinion(self):
+        self._image()
+        self.vehicle.predict.return_value["confidence"] = .99
+        self.setup_ai.return_value = {"ready": False, "error": "Offline"}
+        self.automation.run(self.job, "ai", folder=str(self.root), publish=True)
+        self.assertEqual(self.job.result["approved"], 0)
+        self.assertEqual(db.stats()["held"], 1)
+        self.assertIn("AI", db.get(1)["upload_error"])
+        self.job.state = "done"
+        self.assertEqual(self.server.approve_confident()["updated"], 0)
+        self.server.uploader.command.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

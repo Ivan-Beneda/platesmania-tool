@@ -1,14 +1,17 @@
-"""Spoločný postup pre jednu fotku aj celý výber. Odosielanie je samostatný krok."""
+"""Lokálne spracovanie a voliteľné automatické nahrávanie vybraného priečinka."""
 from __future__ import annotations
 
 import json
 import re
 import unicodedata
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import countries, db, duplicates, lmstudio, recognize, scanner
 from .config import cfg
+from .confidence import review_reason
 from .jobs import Cancelled
+from .uploader import uploader
 
 
 def _local_server() -> bool:
@@ -98,11 +101,60 @@ def _phase(job, phase, message):
     job.done = job.total = 0
 
 
-def run(job, mode: str, ids=None, folder="", files=None, recursive=True):
+def _publish(job, ids, mode):
+    """Rozhodni o celej dávke po vyhodnotení duplicít. Odovzdaj len schválené snímky."""
+    _phase(job, "approval", "Kontrolujem spoľahlivosť rozpoznania…")
+    job.total = len(ids)
+    batch = []
+    review = []
+    c = db.conn()
+    with c:
+        # Zamkni zápis medzi poslednou kontrolou stavu a vytvorením zoznamu na odoslanie.
+        c.execute("BEGIN IMMEDIATE")
+        for pid in ids:
+            job.check()
+            row = db.get(pid)
+            detail = job.details.get(pid, {})
+            if row and row["review"] == "pending" and row["upload_status"] == "none":
+                reason = review_reason(row, detail, mode)
+                if reason:
+                    db.update(pid, commit=False, upload_error=reason)
+                    review.append(pid)
+                else:
+                    db.update(pid, commit=False, review="ok", upload_status="queued", upload_error=db.BATCH_MARKER)
+                    batch.append(db.get(pid))
+            job.step()
+        job.check()
+    job.result.update(approved=len(batch), review=len(review), skipped=len(ids)-len(batch)-len(review))
+    if review:
+        job.result["first"] = review[0]
+    if batch:
+        try:
+            job.check()
+            if not uploader.command("batch", batch_rows=batch):
+                raise RuntimeError("Nahrávanie sa nespustilo. Skontrolujte stav prehliadača a skúste znova.")
+        except Exception:
+            with c:
+                c.executemany("""UPDATE photos SET review='pending',upload_status='none',
+                                upload_error='Nahrávanie sa nespustilo. Skúste znova.'
+                                WHERE id=? AND upload_status='queued' AND upload_error=?""",
+                              [(r["id"], db.BATCH_MARKER) for r in batch])
+            job.result.update(approved=0, review=len(review)+len(batch))
+            raise
+    job.phase = "complete"
+    job.message = (f"Schválené na nahrávanie {len(batch)} · na kontrolu {len(review)}"
+                   f" · vynechané {job.result['skipped']}")
+
+
+def run(job, mode: str, ids=None, folder="", files=None, recursive=True, publish=False):
     from . import vehicle
     job.details = {}
     result = job.result
     result.update(mode=mode, processed=0, plates=0, cars=0, ai=0, errors=0, skipped=0, warnings=[])
+    if publish:
+        if not folder or files is not None or ids is not None:
+            raise ValueError("Na automatické nahrávanie vyberte priečinok.")
+        result.update(publish=True, approved=0, review=0)
 
     def warn(message):
         if message and message not in result["warnings"] and len(result["warnings"]) < 4:
@@ -110,11 +162,21 @@ def run(job, mode: str, ids=None, folder="", files=None, recursive=True):
 
     if folder or files:
         _phase(job, "scan", "Načítavam fotky a údaje o mieste…")
+        if publish:
+            root = Path(folder).resolve()
+            internal = [(cfg.data_dir / name).resolve() for name in
+                        ("thumbs", "upload_tmp", "models", "browser-profile", "export")]
+            # Neodosielaj súbory mimo vybraného priečinka cez odkazy ani interné miniatúry.
+            files = [p for p in scanner.list_images(folder, recursive)
+                     if (resolved := Path(p).resolve()).is_relative_to(root)
+                     and not any(resolved.is_relative_to(d) for d in internal) and not Path(p).is_symlink()]
         ids = scanner.scan(job, folder, recursive, files=files)
         if ids:
             result["first"] = ids[0]
     where = ("review<>'skip' AND upload_status IN ('none','queued','failed') "
              "AND stage<>'new' AND sha256 IS NOT NULL")
+    if publish:
+        where += " AND review='pending' AND upload_status='none'"
     if ids is None:
         # Dávka pokračuje iba v chýbajúcich výsledkoch. AI doplní aj lokálne odhady.
         where += (" AND (stage<>'analyzed' OR COALESCE(plate,'')='' OR COALESCE(plate_country,'')='' "
@@ -133,6 +195,9 @@ def run(job, mode: str, ids=None, folder="", files=None, recursive=True):
     if selected is not None:
         result["skipped"] = len(selected) - len(rows)
     if not rows:
+        if publish:
+            _publish(job, ids, mode)
+            return
         job.message = ("Nie je čo doplniť." if not result["skipped"] else
                        "Vybrané fotky sa nedajú spracovať. Skontrolujte ich stav v knižnici.")
         return
@@ -172,7 +237,10 @@ def run(job, mode: str, ids=None, folder="", files=None, recursive=True):
             if error or loaded is None:
                 raise ValueError(error or "Súbor sa nedá načítať.")
             pixels, small = loaded
-            fields = _plate(row, recognize.detect_plates(pixels, use_gpu=True))
+            items = recognize.detect_plates(pixels, use_gpu=True)
+            fields = _plate(row, items)
+            if publish:
+                detail["items"] = items
             current = row | fields
             local, ai = {}, {}
             if vehicle_ready:
@@ -218,6 +286,9 @@ def run(job, mode: str, ids=None, folder="", files=None, recursive=True):
         job.step()
     _phase(job, "duplicates", "Kontrolujem duplicity…")
     duplicates.find(job)
+    if publish:
+        _publish(job, ids, mode)
+        return
     job.phase = "complete"
     job.message = (f"Spracované {result['processed']} · ŠPZ {result['plates']} · vozidlá {result['cars']}"
                    + (f" · kontrola AI {result['ai']}" if mode == "ai" else "")

@@ -9,14 +9,18 @@ Zásady:
 """
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import queue
 import re
 import threading
 import time
+import tempfile
 import traceback
 import unicodedata
 from collections import deque
+from copy import deepcopy
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -98,6 +102,9 @@ class Uploader:
         self.form_dump: dict | None = None
         self._cmds: queue.Queue = queue.Queue()
         self._command_lock = threading.Lock()
+        self._batch: dict | None = None
+        self._batch_rows: deque[dict] = deque()
+        self._batch_upload: dict | None = None
         self._thread: threading.Thread | None = None
         self._want: str | None = None
         self._skip = False
@@ -112,6 +119,9 @@ class Uploader:
                 pass
 
     # ---------------- verejné API (volané z webového servera) ----------------
+    def batch_active(self) -> bool:
+        return bool(self._batch and self._batch["active"])
+
     def command(self, cmd: str, **kw) -> bool:
         with self._command_lock:
             busy = self.state in ("running", "waiting_rate", "waiting_user")
@@ -120,6 +130,7 @@ class Uploader:
                     self._want = "stop"
                     self._log("Zastavujem…")
                 elif self.state == "paused":
+                    self._finish_batch(stopped=True)
                     self._set("idle", "Zastavené.")
                 return True
             if cmd == "pause":
@@ -134,6 +145,21 @@ class Uploader:
                 return True
             if busy or (cmd == "resume" and self.state != "paused"):
                 return False
+            if self.batch_active():
+                if cmd != "resume" or kw.get("manual_id") is not None:
+                    return False
+                cmd = "batch"  # pokračovanie nesmie siahnuť na bežnú frontu
+            elif cmd == "batch":
+                rows = kw.pop("batch_rows", None)
+                if (not rows or self.state == "paused" or
+                        any(not isinstance(r, dict) or type(r.get("id")) is not int or
+                            r.get("review") != "ok" or r.get("upload_status") != "queued" for r in rows) or
+                        len({r["id"] for r in rows}) != len(rows)):
+                    return False
+                self._batch_rows = deque(dict(r) for r in rows)
+                self._batch_upload = deepcopy(cfg["upload"])
+                self._batch = dict(total=len(rows), remaining=len(rows), done=0, review=0, check=0,
+                                   active=True, stopped=False, review_ids=[], check_ids=[])
             self._want = None
             self._skip = False
             self._set("running", {"login": "Otváram prehliadač…", "inspect": "Otváram formulár…",
@@ -147,19 +173,24 @@ class Uploader:
         hour, day = self._counts()
         cur = db.get(self.current_id) if self.current_id else None
         up = cfg["upload"]
+        batch = self._batch
+        if batch:
+            batch = dict(batch, review_ids=batch["review_ids"][:], check_ids=batch["check_ids"][:],
+                         paused=batch["active"] and self.state == "paused")
         return {
+            "batch": batch,
             "state": self.state, "message": self.message, "current_id": self.current_id,
             "current_plate": cur.get("plate") if cur else None,
             "next_in": max(0, round(self.next_at - time.time())) if self.next_at and self.state == "waiting_rate" else None,
             "hour": hour, "day": day, "max_per_hour": up["max_per_hour"], "max_per_day": up["max_per_day"],
-            "auto_submit": up["auto_submit"], "want": self._want,
+            "auto_submit": bool(batch and batch["active"]) or up["auto_submit"], "want": self._want,
             "log": list(self.log)[-80:],
             "browser_open": self._ctx is not None,
             "form_ts": (self.form_dump or {}).get("ts"),
         }
 
     def shutdown(self) -> None:
-        self._want = "stop"
+        self.command("stop")
         if self._thread and self._thread.is_alive():
             self._cmds.put(("shutdown", {}))
             self._thread.join(timeout=10)
@@ -208,19 +239,25 @@ class Uploader:
                         self._do_inspect(kw.get("country"))
                     elif cmd == "test_fill":
                         self._do_test_fill(kw.get("photo_id"))
+                    elif cmd == "batch":
+                        self._run_batch()
                     elif cmd in ("start", "resume"):
                         self._run_queue(kw.get("manual_id"))
                     elif cmd == "close":
                         self._close_browser()
                         self._set("stopped", "Prehliadač zatvorený.")
                 except Stop:
+                    self._finish_batch(stopped=True)
                     self._set("idle", "Zastavené.")
                 except Pause as e:
-                    if cmd in ("start", "resume"):
-                        self._set("paused", str(e) or "Pozastavené. Kliknite Pokračovať.")
-                    else:
-                        self._set("idle", "Zastavené.")
+                    with self._command_lock:
+                        if cmd in ("start", "resume", "batch") and self._want != "stop":
+                            self._set("paused", str(e) or "Pozastavené. Kliknite Pokračovať.")
+                        else:
+                            self._finish_batch(stopped=True)
+                            self._set("idle", "Zastavené.")
                 except Exception as e:  # noqa: BLE001
+                    self._finish_batch(stopped=True)
                     self._set("error", f"Chyba: {e}")
                     self._log(traceback.format_exc().splitlines()[-1])
                     if "closed" in str(e).lower() or "Target" in str(e):
@@ -491,7 +528,7 @@ class Uploader:
             return warning
         return []
 
-    def _fill(self, page, values: dict, *, trial: bool = False) -> list[str]:
+    def _fill(self, page, values: dict, *, trial: bool = False, batch_file=None, remember=None) -> list[str]:
         warnings = []
         code = values.get("country", "")
         selected = self._country_step(page, code)
@@ -502,11 +539,24 @@ class Uploader:
             path = urlsplit(page.url).path.strip("/").split("/")
             if len(path) == 2 and path[1] == "add" and path[0] not in {code.lower(), countries.pm_code(code)}:
                 raise FormError("Otvorená galéria nezodpovedá krajine ŠPZ.")
+            if batch_file and not selected and not (len(path) == 2 and path[1] == "add"):
+                raise FormError("Pred odoslaním overte galériu pre krajinu ŠPZ.")
             if not values.get("make"):
                 warnings.append("doplňte výrobcu a model vozidla")
             elif not values.get("model"):
                 warnings.append("doplňte model vozidla")
         defaults = {f["key"]: f for f in DEFAULTS["upload"]["fields"]}
+        if batch_file:
+            active = [f for f in cfg["upload"]["fields"] if f.get("enabled", True)]
+            for key in ("plate", "file", "make", "model", "country"):
+                if key == "country" and (selected or pm):
+                    continue
+                mapped = [f for f in active if f.get("key") == key]
+                if len(mapped) != 1 or mapped[0].get("type") != defaults[key]["type"] or (
+                        key != "file" and mapped[0].get("value") != defaults[key]["value"]):
+                    raise FormError(f"Skontrolujte mapovanie poľa „{key}“ pred odoslaním.")
+            if sum(f.get("type") == "file" for f in active) != 1:
+                raise FormError("Skontrolujte mapovanie poľa na fotku.")
         attached = False
         for spec in cfg["upload"]["fields"]:
             if not spec.get("enabled", True):
@@ -536,16 +586,26 @@ class Uploader:
                 continue
             if pm and builtin and key == "plate":
                 warnings.extend(self._split_plate(page, code, val))
+                if remember and not warnings:
+                    parts = ("digit", "let2") if code == "SK" else ("b1", "b2", "digit1")
+                    for part in ("ctype", "region", *parts):
+                        remember(key, form.locator("#" + part))
                 continue
             if pm and builtin and key == "date":
                 warnings.extend(self._photo_date(page, form, values, val))
                 continue
             if pm and builtin and key == "place":
                 place = form.locator('input[placeholder="Photo location" i]:visible')
+                if batch_file and values.get("lat") and values.get("lon") and not spec.get("required"):
+                    # Miesto odvodené z GPS nenahrádza automatickú polohu zo súboru.
+                    continue
                 if place.count() == 1 and place.is_editable() and not place.input_value().strip():
                     if not values.get("lat") and not values.get("lon"):
                         place.fill(val, timeout=2500)
                         place.blur()
+                if (place.count() == 1 and place.input_value().strip() == val and place.get_attribute("name")
+                        and not place.evaluate("el => el.matches('.ui-autocomplete-input,[role=combobox],[list]')")):
+                    continue
                 # Pri našepkávaní nestačí viditeľný text, výber miesta overí používateľ.
                 warnings.append(f"skontrolujte miesto fotenia ({val})")
                 continue
@@ -555,9 +615,10 @@ class Uploader:
                 if key == "model" and not make_selected:
                     warnings.append(f"skontrolujte model vozidla ({val}) po výbere výrobcu")
                     continue
-                loc = form.locator(sel).first
+                matches = form.locator(sel)
             else:
-                loc = page.locator(sel).first
+                matches = page.locator(sel)
+            loc = matches.first
             try:
                 loc.wait_for(state="attached", timeout=int(spec.get("timeout_ms", 5000)))
             except Exception:  # noqa: BLE001
@@ -566,9 +627,15 @@ class Uploader:
                 warnings.append(f"pole {key} nenájdené")
                 continue
             self._check_origin(page)
+            if batch_file and matches.count() != 1:
+                raise FormError(f"Pole „{key}“ nie je vo formulári jednoznačné.")
             if t == "file":
                 if not loc.evaluate("el => el.type === 'file' && (!el.form || new URL(el.form.action).origin === location.origin)"):
                     raise FormError("Skontrolujte pole na fotku a cieľ formulára.")
+                if batch_file:
+                    if page.locator("input[type=file]").count() != 1:
+                        raise FormError("Formulár neobsahuje jednoznačné pole na fotku.")
+                    val = batch_file()
                 loc.set_input_files(val, timeout=10000)
                 attached = True
             elif t == "text":
@@ -610,6 +677,8 @@ class Uploader:
                     warnings.append(f"kliknutie „{key}“ ponechané na ručné potvrdenie")
                     continue
                 loc.click(timeout=4000)
+            if remember and not warnings and key in ("plate", "file", "make", "model", "country"):
+                remember(key, loc)
             self._wait(page, int(spec.get("wait_after_ms", 300)))
         if not attached:
             raise FormError("Chýba aktívne mapovanie poľa na fotku.")
@@ -663,13 +732,13 @@ class Uploader:
     def _counts(self) -> tuple[int, int]:
         h = (datetime.now() - timedelta(hours=1)).isoformat(timespec="seconds")
         d = (datetime.now() - timedelta(days=1)).isoformat(timespec="seconds")
-        r = db.q1("SELECT SUM(ts>=?) h, SUM(ts>=?) d FROM upload_log WHERE status='done'", (h, d)) or {}
+        r = db.q1("SELECT SUM(ts>=?) h, SUM(ts>=?) d FROM upload_log WHERE status IN ('done','check')", (h, d)) or {}
         return int(r.get("h") or 0), int(r.get("d") or 0)
 
     def _rate_wait(self) -> tuple[float, str]:
         up = cfg["upload"]
         now = datetime.now()
-        last = db.q1("SELECT MAX(ts) t FROM upload_log WHERE status='done'")
+        last = db.q1("SELECT MAX(ts) t FROM upload_log WHERE status IN ('done','check')")
         wait, why = 0.0, ""
         if last and last.get("t"):
             el = (now - datetime.fromisoformat(last["t"])).total_seconds()
@@ -679,7 +748,7 @@ class Uploader:
             if limit <= 0:
                 continue
             since = (now - timedelta(hours=hours)).isoformat(timespec="seconds")
-            rows = db.q("SELECT ts FROM upload_log WHERE status='done' AND ts>=? ORDER BY ts", (since,))
+            rows = db.q("SELECT ts FROM upload_log WHERE status IN ('done','check') AND ts>=? ORDER BY ts", (since,))
             if len(rows) >= limit:
                 oldest = datetime.fromisoformat(rows[len(rows) - limit]["ts"])
                 w = (oldest + timedelta(hours=hours) - now).total_seconds() + 5
@@ -699,6 +768,23 @@ class Uploader:
         self.next_at = None
 
     # ---------- príprava súboru ----------
+    def _batch_payload(self, row: dict) -> dict:
+        """Do prehliadača odovzdaj overené bajty, nikdy cestu k staršiemu exportu."""
+        src = Path(row["src_path"])
+        data = src.read_bytes()
+        if not row.get("sha256") or hashlib.sha256(data).hexdigest() != row["sha256"]:
+            raise FormError("Obsah fotky sa zmenil. Znova ju načítajte a skontrolujte.")
+        if needs_convert(str(src)):
+            with tempfile.TemporaryDirectory() as folder:
+                dst = Path(folder) / "photo.jpg"
+                save_jpeg(io.BytesIO(data), str(dst), int(float(cfg["max_upload_mb"]) * 1024 * 1024),
+                          int(cfg["jpeg_quality"]), int(cfg.get("max_side_px") or 0))
+                data = dst.read_bytes()
+        self._check_want()
+        if db.get(row["id"]) != row or self._batch_upload != cfg["upload"]:
+            raise FormError("Od schválenia sa zmenili údaje fotky alebo nastavenia nahrávania.")
+        return {"name": f"foto-{row['id']}.jpg", "mimeType": "image/jpeg", "buffer": data}
+
     def _prepare_file(self, row: dict) -> str:
         src = row["src_path"]
         if not Path(src).is_file():
@@ -779,7 +865,66 @@ class Uploader:
                   (f" Upozornenia: {'; '.join(warns)}" if warns else ""))
 
     def _next_row(self) -> dict | None:
-        return db.q1("SELECT * FROM photos WHERE upload_status='queued' ORDER BY taken_at, id LIMIT 1")
+        return db.q1("""SELECT * FROM photos WHERE upload_status='queued' AND upload_error IS NOT ?
+                        ORDER BY taken_at, id LIMIT 1""", (db.BATCH_MARKER,))
+
+    def _finish_batch(self, stopped: bool = False) -> None:
+        batch = self._batch
+        if not batch or not batch["active"]:
+            return
+        if stopped and self._batch_rows:
+            # Ani pri novom štarte bežnej fronty sa zvyšok dávky nesmie odoslať.
+            ids = [row["id"] for row in self._batch_rows]
+            with db.conn() as conn:
+                for pos in range(0, len(ids), 500):
+                    part = ids[pos:pos + 500]
+                    rows = conn.execute(f"""UPDATE photos SET upload_status='none', review='pending',
+                        upload_error='Dávka bola zastavená pred odoslaním.', updated_at=?
+                        WHERE id IN ({','.join('?' * len(part))}) AND upload_status='queued'
+                        AND review='ok' RETURNING id""", [db.now(), *part])
+                    batch["review_ids"].extend(r["id"] for r in rows)
+            batch["review"] = len(batch["review_ids"])
+            self._batch_rows.clear()
+        self._batch_upload = None
+        self.next_at = None
+        batch.update(active=False, stopped=stopped, remaining=0)
+
+    def _run_batch(self) -> None:
+        """Jednorazové odosielanie je viazané na pôvodný výber aj po pauze."""
+        batch = self._batch
+        while self._batch_rows:
+            self._check_want()
+            if self._batch_upload != cfg["upload"]:
+                raise FormError("Nastavenia nahrávania sa zmenili. Dávka bola zastavená.")
+            wait, why = self._rate_wait()
+            if wait > 0:
+                self._set("waiting_rate", f"Čakám {int(wait)} s ({why})…")
+                self._sleep(self._page, wait)
+                continue
+            row = self._batch_rows[0]
+            pid = row["id"]
+            self._set("running", f"Pripravujem fotku #{pid} na odoslanie…")
+            try:
+                self._upload_one(self._page_get(), row, batch=True)
+            finally:
+                # Pri prerušení po pokuse o odoslanie je stav „check“. Túto položku neopakuj.
+                state = (db.get(pid) or {}).get("upload_status")
+                if state != "queued":
+                    self._batch_rows.popleft()
+                    batch["remaining"] = len(self._batch_rows)
+                    result = state if state in ("done", "check") else "review"
+                    batch[result] += 1
+                    if result != "done":
+                        batch[result + "_ids"].append(pid)
+        self._finish_batch()
+        self._set("idle", f"Dávka dokončená. Nahrané {batch['done']}, na kontrolu {batch['review']}, "
+                          f"na overenie {batch['check']}.")
+
+    def _batch_review(self, pid: int, reason: str) -> None:
+        if db.x("""UPDATE photos SET review='pending', upload_status='none', upload_error=?, updated_at=?
+                   WHERE id=? AND upload_status='uploading'""", (reason, db.now(), pid)):
+            db.log_upload(pid, "review", reason)
+            self._set("running", f"#{pid} na kontrolu. {reason}")
 
     def _run_queue(self, manual_id=None) -> None:
         processed = False
@@ -806,17 +951,21 @@ class Uploader:
             self._upload_one(self._page_get(), row)
             processed = True
 
-    def _upload_one(self, page, row: dict) -> None:
+    def _upload_one(self, page, row: dict, *, batch: bool = False) -> None:
         pid = row["id"]
-        if not db.x("UPDATE photos SET upload_status='uploading', upload_error=NULL "
-                    "WHERE id=? AND upload_status='queued'", (pid,)):
+        snapshot = row
+        if not db.x("UPDATE photos SET upload_status='uploading', upload_error=CASE WHEN ? THEN upload_error END "
+                    "WHERE id=? AND upload_status='queued'", (batch, pid)):
             return  # Medzitým bola fotka odobratá z fronty.
         self._skip = False
         self.current_id = pid
-        up = cfg["upload"]
+        up = self._batch_upload if batch else cfg["upload"]
+        auto = batch or up["auto_submit"]
         posted = False
         attempted = False
         waiting = False
+        watching = False
+        start_url = ""
 
         def watch_request(request):
             nonlocal posted
@@ -829,30 +978,65 @@ class Uploader:
                   request.headers.get("content-type", "").lower().startswith("multipart/form-data")):
                 posted = True
 
+        def batch_file():
+            nonlocal start_url, watching
+            data = self._batch_payload(row)
+            self._check_origin(page)
+            start_url = page.url
+            page.on("request", watch_request)
+            watching = True
+            return data
+
+        # Závislé polia sa môžu po výbere modelu alebo po ručnom overení znova zmeniť.
+        fields = []
+        read_field = """el => !el.disabled && el.form?.querySelector('input[type=file]') &&
+            el.value ? [el.value, el.selectedOptions?.[0]?.label, el.files?.[0]?.size] : null"""
+
+        def remember(key, loc):
+            value = loc.evaluate(read_field, timeout=1500)
+            if not value:
+                raise FormError(f"Skontrolujte pole „{key}“ vo formulári na fotku.")
+            fields.append((key, loc, value))
+
         try:
             self._check_want()
             row = db.get(pid)
+            if batch:
+                if row != (snapshot | {"upload_status": "uploading"}):
+                    raise FormError("Údaje fotky sa od schválenia zmenili.")
+                if not row.get("make") or not row.get("model") or row.get("plate_alt"):
+                    raise FormError("Skontrolujte vozidlo a alternatívne čítanie ŠPZ.")
+                if db.q1("""SELECT id FROM photos WHERE id<>? AND sha256=?
+                            AND upload_status IN ('done','check','uploading') LIMIT 1""", (pid, row["sha256"])):
+                    raise FormError("Rovnaká fotka už bola odoslaná alebo čaká na overenie.")
             if not row.get("plate") or not row.get("plate_country") or row["review"] != "ok":
                 raise FormError("Skontrolujte ŠPZ, krajinu a stav schválenia fotky.")
-            if up["skip_duplicates"] and row["dup_kind"] in ("exact", "similar"):
+            if (batch or up["skip_duplicates"]) and row["dup_kind"] in ("exact", "similar"):
                 raise FormError("Fotka je označená ako duplicita. Skontrolujte ju pred nahrávaním.")
-            file = self._prepare_file(row)
+            file = row["src_path"] if batch else self._prepare_file(row)
             self._check_want()
             self._goto_add(page)
             self._check_want()
             values = photo_values(row)
             values["file"] = file
-            warns = self._fill(page, values)
+            warns = self._fill(page, values, trial=batch, batch_file=batch_file if batch else None,
+                               remember=remember if batch else None)
             self._check_want()
             self._check_origin(page)
+            if batch and not warns and self._has_challenge(page):
+                self._wait_user(page, "Dokončite overenie v prehliadači.",
+                                lambda: self._has_challenge(page) and not posted)
+                self._check_origin(page)
             if row != db.get(pid) or up != cfg["upload"]:
                 raise FormError("Počas vypĺňania sa zmenili údaje alebo nastavenia. Skontrolujte ich a skúste znova.")
+            if batch and (page.url != start_url or posted):
+                raise FormError("Stránka sa zmenila alebo odoslanie začalo počas vypĺňania.")
             start_url = page.url
             if self._success(page):
                 raise FormError("Podmienka úspechu je splnená už pred odoslaním. Skontrolujte nastavenia.")
             if self._has_challenge(page):
                 warns.append("vyriešte CAPTCHA")
-            if up["auto_submit"] and not warns:
+            if auto and not warns:
                 btn = self._submit_button(page).filter(visible=True)
                 if btn.count() != 1:
                     warns.append("skontrolujte tlačidlo odoslania")
@@ -863,27 +1047,42 @@ class Uploader:
                         Array.from(el.form.elements).some(e => e.type === 'file' && e.files.length);
                 }"""):
                     warns.append("skontrolujte povinné polia a cieľ formulára")
-            manual = not up["auto_submit"] or bool(warns)
-            page.on("request", watch_request)
-            try:
-                self._check_want()
-                if manual:
-                    waiting = True
-                    note = "; ".join(warns) + ". " if warns else ""
-                    self._set("waiting_user", f"#{pid} {row['plate']}: {note}Skontrolujte formulár a kliknite Odoslať (alebo Preskočiť).")
-                    self._attention()
-                else:
-                    attempted = True
-                    btn.click(timeout=5000)
-                url = self._await_result(page, start_url, manual, lambda: posted)
-            finally:
-                page.remove_listener("request", watch_request)
+            if batch and warns:
+                raise FormError("; ".join(warns))
+            for key, loc, value in fields:
+                if loc.evaluate(read_field, timeout=1500) != value:
+                    raise FormError(f"Pole „{key}“ sa počas vypĺňania zmenilo.")
+            manual = not auto or bool(warns)
+            if not watching:
+                page.on("request", watch_request)
+                watching = True
+            self._check_want()
+            if manual:
+                waiting = True
+                note = "; ".join(warns) + ". " if warns else ""
+                self._set("waiting_user", f"#{pid} {row['plate']}: {note}Skontrolujte formulár a kliknite Odoslať (alebo Preskočiť).")
+                self._attention()
+            else:
+                if posted:
+                    raise FormError("Odoslanie už začalo počas vypĺňania.")
+                attempted = True
+                btn.click(timeout=5000)
+            url = self._await_result(page, start_url, manual, lambda: posted)
             db.update(pid, upload_status="done", uploaded_at=db.now(), upload_url=url, upload_error=None)
             db.log_upload(pid, "done", url)
             self._set("running", f"✔ #{pid} {row.get('plate')} nahrané.")
         except (Stop, Pause, Skip) as e:
             if attempted or posted:
-                self._mark_uncertain(pid, "Nahrávanie bolo prerušené.")
+                self._mark_uncertain(pid, "Nahrávanie bolo prerušené.", pause=not batch)
+                if isinstance(e, Skip):
+                    return
+                raise
+            if batch:
+                if isinstance(e, Skip):
+                    self._batch_review(pid, "Preskočené používateľom.")
+                    return
+                db.x("UPDATE photos SET upload_status='queued' WHERE id=? AND upload_status='uploading'", (pid,))
+                raise
             if isinstance(e, Skip):
                 db.update(pid, upload_status="skipped", upload_error="Preskočené používateľom")
                 db.log_upload(pid, "skipped")
@@ -893,6 +1092,12 @@ class Uploader:
                 raise
         except Exception as e:  # noqa: BLE001
             msg = str(e)[:500]
+            if batch:
+                if attempted or posted:
+                    self._mark_uncertain(pid, msg, pause=False)
+                else:
+                    self._batch_review(pid, msg)
+                return
             if not isinstance(e, FormError) and (attempted or waiting):
                 self._mark_uncertain(pid, msg)
             db.update(pid, upload_status="failed", upload_error=msg)
@@ -900,12 +1105,17 @@ class Uploader:
             raise Pause(f"Pozastavené. Fotka #{pid}: {msg}") from e
         finally:
             self.current_id = None
+            if watching:
+                page.remove_listener("request", watch_request)
 
-    def _mark_uncertain(self, pid: int, reason: str) -> None:
+    def _mark_uncertain(self, pid: int, reason: str, *, pause: bool = True) -> None:
         msg = f"{reason} Overte na PlatesMania, či sa fotka nahrala."
-        db.update(pid, upload_status="check", upload_error=msg)
-        db.log_upload(pid, "check", msg)
-        raise Pause(f"Pozastavené. Fotka #{pid}: {msg}")
+        if db.x("UPDATE photos SET upload_status='check', upload_error=?, updated_at=? "
+                "WHERE id=? AND upload_status='uploading'", (msg, db.now(), pid)):
+            db.log_upload(pid, "check", msg)
+        if pause:
+            raise Pause(f"Pozastavené. Fotka #{pid}: {msg}")
+        self._set("running", f"#{pid} na overenie. {msg}")
 
 
 uploader = Uploader()

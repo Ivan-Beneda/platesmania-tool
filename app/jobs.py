@@ -21,6 +21,7 @@ class Job:
         self.error = ""
         self.phase = ""
         self.result: dict = {}
+        self.publishing = False
         self.started = time.time()
         self.finished: float | None = None
         self._cancel = False
@@ -62,6 +63,7 @@ class JobManager:
             if self.busy():
                 return False
             job = Job(name)
+            job.publishing = bool(kwargs.get("publish"))
             self.current = job
 
         def run():

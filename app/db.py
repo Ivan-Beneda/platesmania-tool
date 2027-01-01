@@ -7,6 +7,8 @@ from datetime import datetime
 
 from .config import cfg
 
+BATCH_MARKER = "Automatické nahrávanie z priečinka"
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS photos(
     id INTEGER PRIMARY KEY,
@@ -75,6 +77,10 @@ def init() -> None:
     c.executescript(SCHEMA)
     # Položky, ktoré sa práve nahrávali pri páde aplikácie -> treba skontrolovať ručne
     c.execute("UPDATE photos SET upload_status='check', upload_error='Aplikácia bola prerušená počas nahrávania – over na PlatesMania, či sa fotka nahrala.' WHERE upload_status='uploading'")
+    # Po reštarte nemiešaj rozpracovanú dávku so samostatným ručným poradím.
+    c.execute("""UPDATE photos SET upload_status='none', review='pending',
+                 upload_error='Dávka bola prerušená pred nahraním. Vyberte priečinok znova.'
+                 WHERE upload_status='queued' AND upload_error=?""", (BATCH_MARKER,))
     c.commit()
 
 
@@ -133,6 +139,8 @@ def build_where(f: dict) -> tuple[str, list]:
         nr, p = needs_review_sql()
         conds.append(f"review='pending' AND stage='analyzed' AND {nr}")
         params += p
+    elif view == "held":
+        conds.append("review='pending' AND upload_status='none' AND COALESCE(upload_error,'')<>''")
     elif view == "pending":
         conds.append("review='pending'")
     elif view == "ok":
@@ -194,7 +202,8 @@ def stats() -> dict:
           SUM(upload_status='queued') queued,
           SUM(upload_status='done') uploaded,
           SUM(upload_status='failed') upload_failed,
-          SUM(upload_status='check') upload_check
+            SUM(upload_status='check') upload_check,
+            SUM(review='pending' AND upload_status='none' AND COALESCE(upload_error,'')<>'') held
         FROM photos""") or {}
     nr, p = needs_review_sql()
     s["needs_review"] = (q1(f"SELECT COUNT(*) n FROM photos WHERE review='pending' AND stage='analyzed' AND {nr}", p) or {}).get("n", 0)

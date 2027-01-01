@@ -32,13 +32,20 @@
   <div class="work-head">
     <h1>Spracovanie fotiek</h1>
     <div class="add-actions">
-      <button id="addFolder"><svg viewBox="0 0 24 24"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v11H3Zm0-9h18"/></svg>Priečinok</button>
+      <button id="heldPhotos" hidden>Na kontrolu</button>
       <button id="addPhotos"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Pridať fotky</button>
     </div>
   </div>
   <div id="activeUpload" class="card" hidden>
     <div><b id="activeTitle"></b><div id="activeText"></div></div>
+    <button id="activePause" hidden>Pozastaviť</button>
     <button id="activeStop">Zastaviť a vrátiť do poradia</button><button id="activeOpen">Nahrávanie</button>
+  </div>
+  <div id="batchInfo" role="status" hidden>
+    <div><b id="batchTitle"></b><div id="batchFigures"></div></div>
+    <progress id="batchBar" aria-label="Priebeh nahrávania"></progress>
+    <button id="batchReview" hidden>Skontrolovať fotky</button>
+    <button id="batchCheck" hidden>Overiť odoslanie</button>
   </div>
   <div class="work-grid">
     <div class="viewer">
@@ -52,7 +59,7 @@
         <div id="emptyPhoto" hidden>
           <svg viewBox="0 0 112 78"><rect x="10" y="8" width="92" height="62" rx="9"/><circle cx="33" cy="26" r="7"/><path d="m11 57 23-16 13 10 23-26 31 30"/></svg>
           <strong>Začnite výberom fotiek</strong>
-          <p>Vyberte režim v pracovni a pridajte fotky alebo celý priečinok. Spracovanie sa spustí automaticky.</p>
+          <p>Na automatické nahrávanie vyberte režim a priečinok. Jednotlivé fotky môžete spracovať aj bez nahrávania.</p>
           <button id="emptyPick">Vybrať fotky</button>
         </div>
         <button id="zoomPhoto" title="Zväčšiť fotku" aria-label="Zväčšiť fotku" hidden><svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
@@ -79,14 +86,23 @@
           </button>
         </div>
         <p id="modeHelp" class="muted"></p>
+        <div class="folder-action">
+          <button id="addFolder" class="primary" aria-describedby="folderHelp">
+            <svg viewBox="0 0 24 24"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v11H3Zm0-9h18M12 17v-5m-2 2 2-2 2 2"/></svg>
+            <span>Vybrať priečinok a nahrať na PlatesMania</span>
+          </button>
+          <p id="folderHelp">Isté fotky sa automaticky schvália a odošlú. Ostatné zostanú na kontrolu.</p>
+          <label><input id="publishRecursive" type="checkbox" checked> Zahrnúť podpriečinky</label>
+        </div>
         <div class="run-actions">
-          <button id="process" class="primary"><svg viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor"/></svg><span>Spracovať fotku</span></button>
+          <button id="process"><svg viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor"/></svg><span>Spracovať fotku</span></button>
           <button id="processAll" hidden>Doplniť všetky</button>
         </div>
         <div id="overview" role="status" hidden></div>
       </div>
       <div class="work-card" id="results">
         <div class="panel-top"><h2>Údaje o vozidle</h2><span id="rowStatus"></span></div>
+        <div id="holdReason" hidden></div>
         <div id="carFields">
           <label>ŠPZ<input id="w_plate" data-field="plate" placeholder="Zadajte ŠPZ" autocomplete="off" spellcheck="false"></label>
           <label>Krajina ŠPZ<select id="w_plate_country" data-field="plate_country" class="countrysel"></select></label>
@@ -149,6 +165,7 @@
   <div class="toolbar">
     <select id="view" aria-label="Zobraziť fotky">
       <option value="all">Všetky</option>
+      <option value="held">Na kontrolu po automatickom nahrávaní</option>
       <option value="pending">Čakajú na schválenie</option>
       <option value="review">⚠ Neisté rozpoznanie</option>
       <option value="ok">✓ Schválené</option>

@@ -5,7 +5,7 @@ const studio = (() => {
   const fields = () => $$("#results [data-field]");
   const isHome = () => $("#tab-home").classList.contains("active");
   const goto = name => $(`#tabs [data-tab="${name}"]`).click();
-  const uploading = () => ["running", "waiting_rate", "waiting_user"].includes(statusData?.upload.state);
+  const uploading = () => !!statusData?.upload.batch?.active || ["running", "waiting_rate", "waiting_user"].includes(statusData?.upload.state);
   const dirty = () => row ? fields().filter(el => el.value !== el.dataset.saved) : [];
   const text = (id, value) => {
     const el = $("#" + id);
@@ -16,7 +16,7 @@ const studio = (() => {
     for (const button of $$("[data-mode]")) button.setAttribute("aria-pressed", String(mode === button.dataset.mode));
     text("modeHelp", mode === "local"
       ? "Prečíta ŠPZ, určí krajinu, rozpozná auto a nájde duplicity."
-      : "Okrem lokálneho rozpoznania skontroluje AI aj auto a detail ŠPZ. Ak sa AI nespustí, spracovanie pokračuje lokálne.");
+      : "AI preverí auto aj detail ŠPZ. Bez zhody oboch výsledkov fotka počká na kontrolu.");
     controls();
   }
   async function devices() {
@@ -34,9 +34,12 @@ const studio = (() => {
   }
   function controls() {
     const blocked = frozen || statusData?.busy || uploading();
-    const locked = !row || ["uploading", "check", "done"].includes(row.upload_status);
+    const locked = !row || ["uploading", "check", "done"].includes(row.upload_status) ||
+      (row.upload_status === "queued" && statusData?.upload.batch?.active);
     const excluded = row?.review === "skip" || row?.upload_status === "skipped";
     for (const id of ["addPhotos", "addFolder", "processAll", "emptyPick", "localMode", "aiMode"]) $("#" + id).disabled = !!blocked;
+    $("#publishRecursive").disabled = !!blocked;
+    $("#addFolder").disabled = !!blocked || statusData?.upload.state === "paused";
     $("#previousPhoto").disabled = frozen || index === 0;
     $("#nextPhoto").disabled = frozen || index + 1 >= total;
     $("#processAll").hidden = total < 2;
@@ -108,6 +111,7 @@ const studio = (() => {
     text("currentFile", r ? r.src_path.split(/[\\/]/).pop() : "Náhľad");
     $("#photo").hidden = $("#zoomPhoto").hidden = $("#results").hidden = !r;
     $("#emptyPhoto").hidden = !!r;
+    $("#matched").hidden = true;
     $("#cropPanel").hidden = !r?.bbox;
     $("#readPlate").hidden = !r?.plate;
     $("#wash").style.backgroundImage = r ? `url("/api/photos/${r.id}/thumb")` : "";
@@ -124,6 +128,8 @@ const studio = (() => {
       text("rowStatus", r.upload_status === "done" ? "Nahrané" : r.upload_status === "queued" ? "V poradí"
         : r.review === "ok" ? "Schválené" : r.review === "skip" ? "Preskočené" : r.stage === "analyzed" ? "Na kontrolu" : "Na spracovanie");
       text("dateSource", r.date_src === "file" ? "· podľa súboru, overte ho" : r.date_src === "exif" ? "· z fotky" : "");
+      $("#holdReason").hidden = r.review !== "pending" || r.upload_status !== "none" || !r.upload_error;
+      text("holdReason", r.upload_error || "");
       options(r, detail);
     }
     controls();
@@ -165,7 +171,7 @@ const studio = (() => {
     })();
     return saving;
   }
-  async function run(source) {
+  async function run(source, publish = false) {
     if (frozen || !await save()) return;
     frozen = true;
     controls();
@@ -175,7 +181,8 @@ const studio = (() => {
         if (!picked[source]?.length) return;
         source = picked;
       }
-      await api("POST", "/api/automation", {mode, ...source});
+      const options = publish ? {publish:true, recursive:$("#publishRecursive").checked} : {};
+      await api("POST", "/api/automation", {mode, ...source, ...options});
       $("#overview").hidden = true;
     } catch (e) { if (!e.status) toast("Spojenie s aplikáciou zlyhalo."); }
     finally { frozen = false; controls(); }
@@ -196,18 +203,51 @@ const studio = (() => {
     if (!result.updated) toast("Skontrolujte stav fotky a duplicity v knižnici.");
     await open();
   }
+  function showHeld() {
+    $("#view").value = "held";
+    $("#search").value = "";
+    selected.clear();
+    page = 0;
+    goto("review");
+  }
+  function batchStatus(s) {
+    const job = s.job, result = job?.result, u = s.upload;
+    const batch = result?.approved ? u.batch : null;
+    const held = s.stats.held || 0;
+    $("#heldPhotos").hidden = !held;
+    text("heldPhotos", `Na kontrolu · ${held}`);
+    $("#batchInfo").hidden = !result?.publish || job.state !== "done" || !result.approved && !result.review;
+    if ($("#batchInfo").hidden) return;
+    const count = (result.review || 0) + (batch?.review || 0);
+    const check = batch?.check || 0;
+    const remaining = batch?.remaining || 0;
+    const done = batch?.done || 0;
+    text("batchTitle", batch?.stopped ? "Nahrávanie zastavené" : batch?.paused ? "Nahrávanie pozastavené"
+      : batch?.active ? "Nahrávam priečinok na PlatesMania" : "Priečinok spracovaný");
+    text("batchFigures", [`Nahrané ${done}`, `Na kontrolu ${count}`, remaining && `Čaká ${remaining}`,
+      check && `Overiť odoslanie ${check}`, result.skipped && `Vynechané ${result.skipped}`].filter(Boolean).join("  ·  "));
+    $("#batchBar").hidden = !batch?.active;
+    $("#batchBar").max = batch?.total || 1;
+    $("#batchBar").value = Math.max(0, (batch?.total || 0) - remaining);
+    $("#batchReview").hidden = !count || !held;
+    $("#batchCheck").hidden = !check || !s.stats.upload_check;
+  }
   function status(s) {
     const u = s.upload, j = s.job;
     statusData = s;
+    batchStatus(s);
     const active = uploading() || u.state === "error" || u.state === "paused";
     $("#activeUpload").hidden = !active;
-    $("#activeStop").hidden = !uploading();
+    $("#activeStop").hidden = !uploading() && u.state !== "paused";
+    $("#activePause").hidden = !u.batch?.active;
+    text("activePause", u.state === "paused" ? "Pokračovať" : "Pozastaviť");
+    text("activeStop", u.batch?.active ? "Zastaviť dávku" : "Zastaviť nahrávanie");
     if (active) {
       text("activeTitle", u.state === "waiting_user" ? "Formulár čaká na vašu kontrolu" : STATE_SK[u.state]);
-      text("activeText", u.message);
+      text("activeText", u.state === "waiting_rate" && u.next_in != null ? "Ďalšia fotka o " + fmtSec(u.next_in) : u.message);
     }
     const key = [j?.id, j?.state].join("/");
-    const uploadKey = [u.current_id, s.stats.queued, s.stats.uploaded, s.stats.upload_failed].join("/");
+    const uploadKey = [u.current_id, s.stats.queued, s.stats.uploaded, s.stats.upload_failed, s.stats.upload_check, s.stats.held, u.batch?.active].join("/");
     if (key !== stamp || uploadStamp !== uploadKey) {
       const finished = j && j.state !== "running" && key !== stamp;
       if (isHome() && stamp !== undefined && !dirty().length && !saving)
@@ -215,9 +255,10 @@ const studio = (() => {
       if (finished && j.result?.mode) devices();
       if (key !== stamp) {
         const report = $("#overview"), warnings = j?.result?.warnings || [];
-        report.hidden = !j?.result?.mode || j.state === "running";
+        report.hidden = !j?.result?.mode || j.state === "running" ||
+          (j.result.publish && j.state === "done" && (j.result.approved || j.result.review) && !warnings.length);
         const one = j?.result?.processed === 1 && !j.result.errors && !j.result.skipped && j.state === "done";
-        const summary = one ? (j.result.ai ? "Posledné spracovanie s AI" : "Posledné lokálne spracovanie")
+        const summary = one && !j.result.publish ? (j.result.ai ? "Posledné spracovanie s AI" : "Posledné lokálne spracovanie")
           + " · " + (j.elapsed ? fmtSec(j.elapsed).trim() : "menej ako sekunda") : j?.message;
         report.textContent = [summary, ...warnings].join("\n");
         report.classList.toggle("attention", !!warnings.length || j?.state === "error" || !!j?.result?.errors);
@@ -235,7 +276,10 @@ const studio = (() => {
       if (!$("#specs").hidden) devices();
     };
     $("#addPhotos").onclick = $("#emptyPick").onclick = () => run("files");
-    $("#addFolder").onclick = () => run("folder");
+    $("#addFolder").onclick = () => run("folder", true);
+    $("#heldPhotos").onclick = $("#batchReview").onclick = showHeld;
+    $("#batchCheck").onclick = () => goto("upload");
+    $("#activePause").onclick = () => up(statusData.upload.state === "paused" ? "resume" : "pause");
     $("#previousPhoto").onclick = async () => { if (await save()) open(null, index - 1); };
     $("#nextPhoto").onclick = async () => { if (await save()) open(null, index + 1); };
     $("#library").onclick = () => goto("review");
