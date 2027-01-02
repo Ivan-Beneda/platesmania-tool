@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import accelerator, countries, db, lmstudio
+from . import accelerator, countries, plates
 from . import scanner  # noqa: F401  (registruje HEIC opener)
 from .config import cfg
 
@@ -123,41 +123,172 @@ def _tiles(w: int, h: int):
             yield x0, y0, x0 + tw, y0 + th
 
 
-def _item(res, ox: int, oy: int, W: int, H: int) -> dict | None:
-    ocr = res.ocr
-    text = ((ocr.text if ocr else "") or "").replace("_", "").strip().upper()
-    conf = 0.0
-    if ocr is not None:
-        c = ocr.confidence
-        if isinstance(c, list):
-            vals = c[: max(1, len(text))]
-            conf = float(min(vals)) if vals else 0.0
-        else:
-            conf = float(c or 0)
-    b = res.detection.bounding_box
-    x1, y1, x2, y2 = b.x1 + ox, b.y1 + oy, b.x2 + ox, b.y2 + oy
-    return {
-        "text": text, "conf": round(conf, 4),
-        "region": getattr(ocr, "region", None) if ocr else None,
-        "region_conf": float(getattr(ocr, "region_confidence", 0) or 0) if ocr else 0.0,
-        "det_conf": round(float(res.detection.confidence), 4),
-        "bbox": [round(max(0, x1) / W, 5), round(max(0, y1) / H, 5), round(min(W, x2) / W, 5), round(min(H, y2) / H, 5)],
-        "area": max(0, x2 - x1) * max(0, y2 - y1),
+def _overlap(a, b) -> float:
+    """Spoločná plocha ako podiel menšieho z obdĺžnikov."""
+    w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    return max(0, w) * max(0, h) / max(1, min((r[2] - r[0]) * (r[3] - r[1]) for r in (a, b)))
+
+
+# Tri mierne odlišné výrezy tlmia citlivosť modelu na presnú hranicu tabuľky.
+_MARGINS = (0.0, .03, .06)
+
+
+def _infer(ocr, crops: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray | None]:
+    """Úplné rozdelenia pravdepodobností znakov a krajín. Knižnica vracia iba najlepší odhad."""
+    from fast_plate_ocr.core.process import resize_image
+
+    c = ocr.config
+    gray = c.image_color_mode == "grayscale"
+    batch = []
+    for crop in crops:
+        crop = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY if gray else cv2.COLOR_BGR2RGB)
+        view = resize_image(crop, c.img_height, c.img_width, image_color_mode=c.image_color_mode,
+                            keep_aspect_ratio=c.keep_aspect_ratio, interpolation_method=c.interpolation,
+                            padding_color=c.padding_color)
+        batch.append(np.asarray(view, np.uint8).reshape(c.img_height, c.img_width, 1 if gray else 3))
+    outputs = [ocr.plate_output_name] + ([ocr.region_output_name] if ocr.has_region_head else [])
+    found = ocr.model.run(outputs, {ocr.model.get_inputs()[0].name: np.stack(batch)})
+    chars = found[0].reshape(len(crops), c.max_plate_slots, len(c.alphabet))
+    return chars, found[1].reshape(len(crops), -1) if len(found) > 1 else None
+
+
+def _text(chars: np.ndarray, config) -> str:
+    return "".join(config.alphabet[i] for i in chars.argmax(1)).replace(config.pad_char, "")
+
+
+def _two_rows(ocr, img: np.ndarray, box, text: str) -> bool:
+    """Pri dvojriadkovej tabuľke sa každá polovica prečíta samostatne. Naklonená jednoriadková dá nezmysel."""
+    x1, y1, x2, y2 = box
+    if len(text) < 4 or (y2 - y1) < .36 * (x2 - x1) or y2 - y1 < 16:
+        return False
+    for split in (.46, .5):
+        middle = y1 + int((y2 - y1) * split)
+        chars, _ = _infer(ocr, [img[y1:middle, x1:x2], img[middle:y2, x1:x2]])
+        if _text(chars[0], ocr.config) + _text(chars[1], ocr.config) == text:
+            return True
+    return False
+
+
+def _read(ocr, img: np.ndarray, box) -> dict:
+    """Spojené čítanie jednej tabuľky z niekoľkých výrezov."""
+    H, W = img.shape[:2]
+    x1, y1, x2, y2 = box
+    crops = []
+    for margin in _MARGINS:
+        dx, dy = int((x2 - x1) * margin), int((y2 - y1) * margin)
+        crops.append(img[max(0, y1 - dy):min(H, y2 + dy), max(0, x1 - dx):min(W, x2 + dx)])
+    chars, regions = _infer(ocr, crops)
+    config = ocr.config
+    texts = [_text(c, config) for c in chars]
+    # Priemer má zmysel len medzi rovnako zarovnanými čítaniami, rozhodne najčastejšie z nich.
+    best = max(texts, key=lambda t: (texts.count(t), t == texts[0]))
+    mean = np.mean([c for c, t in zip(chars, texts) if t == best], axis=0)
+    slots = [row for row in mean if config.alphabet[int(row.argmax())] != config.pad_char]
+    out = {
+        "text": best, "conf": round(float(min((row.max() for row in slots), default=0.0)), 4),
+        "chars": [[[config.alphabet[i], round(float(row[i]), 4)] for i in np.argsort(-row)[:4]
+                   if config.alphabet[i] != config.pad_char] for row in slots],
+        "region": None, "region_conf": 0.0, "votes": texts.count(best),
     }
+    if regions is not None and config.plate_regions:
+        share = regions.mean(0)
+        order = np.argsort(-share)[:6]
+        out["region"] = config.plate_regions[int(order[0])]
+        out["region_conf"] = round(float(share[order[0]]), 4)
+        out["regions"] = {countries.region_to_iso(config.plate_regions[int(i)]) or "": round(float(share[i]), 4)
+                          for i in order}
+    out["rows"] = 2 if _two_rows(ocr, img, box, best) else 1
+    return out
+
+
+def _simple(ocr, img: np.ndarray, box) -> dict:
+    """Čítanie cez verejné rozhranie knižnice, ak sa jej vnútro v novšej verzii zmení."""
+    x1, y1, x2, y2 = box
+    result = ocr.predict(img[y1:y2, x1:x2])
+    text = ((result.text if result else "") or "").replace("_", "").strip().upper()
+    conf = result.confidence if result else 0.0
+    if isinstance(conf, list):
+        conf = min(conf[:max(1, len(text))], default=0.0)
+    return {"text": text, "conf": round(float(conf or 0), 4), "region": getattr(result, "region", None),
+            "region_conf": float(getattr(result, "region_confidence", 0) or 0)}
+
+
+def _boxes(alpr, img: np.ndarray, window) -> list[tuple[tuple, float, bool]]:
+    """Tabuľky v časti fotky ako (obdĺžnik v celej fotke, istota, odrezaná okrajom časti)."""
+    H, W = img.shape[:2]
+    x0, y0, x1, y1 = window
+    part = img if (x0, y0, x1, y1) == (0, 0, W, H) else np.ascontiguousarray(img[y0:y1, x0:x1])
+    out = []
+    for found in alpr.detector.predict(part):
+        b = found.bounding_box
+        box = max(0, int(b.x1)) + x0, max(0, int(b.y1)) + y0, min(x1 - x0, int(b.x2)) + x0, min(y1 - y0, int(b.y2)) + y0
+        if box[2] - box[0] < 4 or box[3] - box[1] < 4:
+            continue
+        near = max(2, round((x1 - x0) * .006))
+        cut = (0 < x0 and box[0] - x0 <= near or x1 < W and x1 - box[2] <= near
+               or 0 < y0 and box[1] - y0 <= near or y1 < H and y1 - box[3] <= near)
+        out.append((box, float(found.confidence), cut))
+    return out
+
+
+def _refine(alpr, img: np.ndarray, box) -> tuple:
+    """Malú tabuľku nájde znova zblízka. Detektor vidí fotku zmenšenú a pri nej vie odrezať krajné znaky."""
+    H, W = img.shape[:2]
+    w, h = box[2] - box[0], box[3] - box[1]
+    if w > .16 * max(W, H):
+        return box
+    side = min(max(5 * w, 8 * h, 96), W, H)
+    x0 = min(max(0, (box[0] + box[2] - side) // 2), W - side)
+    y0 = min(max(0, (box[1] + box[3] - side) // 2), H - side)
+    close = [b for b, _, cut in _boxes(alpr, img, (x0, y0, x0 + side, y0 + side)) if not cut and _overlap(b, box) > .5]
+    return max(close, key=lambda b: _overlap(b, box) * (b[2] - b[0]), default=box)
+
+
+def _search(alpr, img: np.ndarray) -> list[tuple[tuple, float]]:
+    """Hľadanie malých tabuliek po častiach. Tabuľku na rozhraní častí treba nájsť celú, polovica by dala inú ŠPZ."""
+    H, W = img.shape[:2]
+    whole, cut = [], []
+    for window in _tiles(W, H):
+        for box, conf, partial in _boxes(alpr, img, window):
+            (cut if partial else whole).append((box, conf))
+    tw, th = int(W * .6), int(H * .6)
+    for box, conf in cut:
+        if any(_overlap(box, other) > .5 for other, _ in whole):
+            continue
+        x0 = min(max(0, (box[0] + box[2] - tw) // 2), W - tw)
+        y0 = min(max(0, (box[1] + box[3] - th) // 2), H - th)
+        again = [(b, c) for b, c, partial in _boxes(alpr, img, (x0, y0, x0 + tw, y0 + th)) if not partial and _overlap(b, box) > .5]
+        if not again:
+            # Tabuľka je širšia než časť. Spoj kusy zo susedných častí.
+            parts = [b for b, _ in cut if _overlap(b, box) > .05]
+            if len(parts) > 1:
+                again = [((min(p[0] for p in parts), min(p[1] for p in parts), max(p[2] for p in parts), max(p[3] for p in parts)), conf)]
+        whole += again
+    out = []
+    for box, conf in sorted(whole, key=lambda f: -f[1]):
+        if not any(_overlap(box, other) > .5 for other, _ in out):
+            out.append((box, conf))
+    return out
+
+
+def _item(alpr, img: np.ndarray, box, conf: float) -> dict:
+    H, W = img.shape[:2]
+    try:
+        item = _read(alpr.ocr.ocr_model, img, box)
+    except (AttributeError, ImportError, KeyError, TypeError):
+        item = _simple(alpr.ocr, img, box)
+    x1, y1, x2, y2 = box
+    item.update(det_conf=round(conf, 4), bbox=[round(x1 / W, 5), round(y1 / H, 5), round(x2 / W, 5), round(y2 / H, 5)],
+                area=(x2 - x1) * (y2 - y1))
+    return item
 
 
 def detect_plates(img: np.ndarray, use_gpu: bool | None = None) -> list[dict]:
     alpr = get_alpr(use_gpu)
     H, W = img.shape[:2]
-    items = [i for i in (_item(r, 0, 0, W, H) for r in alpr.predict(img)) if i]
+    items = [_item(alpr, img, _refine(alpr, img, box), conf) for box, conf, _ in _boxes(alpr, img, (0, 0, W, H))]
     if not any(len(i["text"]) >= 2 for i in items) and cfg["recognition"].get("tile_fallback", True):
-        seen = set()
-        for x0, y0, x1, y1 in _tiles(W, H):
-            for r in alpr.predict(np.ascontiguousarray(img[y0:y1, x0:x1])):
-                it = _item(r, x0, y0, W, H)
-                if it and it["text"] not in seen:
-                    seen.add(it["text"])
-                    items.append(it)
+        items += [_item(alpr, img, _refine(alpr, img, box), conf) for box, conf in _search(alpr, img)]
     return items
 
 
@@ -169,12 +300,16 @@ def best_plate(items: list[dict]) -> dict | None:
 
 
 def decide_country(item: dict, loc_country: str | None) -> tuple[str | None, float]:
+    """Krajina z rozdelenia modelu, tvaru značky a miesta fotenia."""
+    text = item.get("text") or ""
+    loc = (loc_country or "").upper() or None
+    if isinstance(item.get("regions"), dict):
+        return plates.choose_country(item["regions"], text, item.get("chars"), loc, cfg.get("home_country"))
+    # Staršie uložené výsledky majú iba najlepší odhad modelu.
     iso = countries.region_to_iso(item.get("region"))
     rc = float(item.get("region_conf") or 0)
-    plate = item.get("text") or ""
-    loc = (loc_country or "").upper() or None
-    loc_ok = bool(loc and countries.plate_matches(loc, plate))
-    if iso and loc and iso == loc and loc_ok:
+    loc_ok = plates.matches(loc, text)
+    if iso and iso == loc and loc_ok:
         return iso, max(rc, 0.95)
     if iso and rc >= 0.5:
         return iso, rc
@@ -182,9 +317,21 @@ def decide_country(item: dict, loc_country: str | None) -> tuple[str | None, flo
         return loc, max(rc, 0.65) if iso == loc else 0.65
     if iso:
         return iso, rc
-    if loc:
-        return loc, 0.3
-    return None, 0.0
+    return (loc, 0.3) if loc else (None, 0.0)
+
+
+def interpret(item: dict, loc_country: str | None = None) -> dict:
+    """Polia fotky podľa jednej prečítanej tabuľky. Zámeny ako O a 0 opraví podľa tvaru, pôvodné čítanie ponúkne."""
+    iso, country_conf = decide_country(item, loc_country)
+    fields = {"plate": item["text"], "plate_conf": item["conf"], "plate_alt": None, "plate_country": iso,
+              "country_conf": round(country_conf, 3), "bbox": json.dumps(item["bbox"]), "plate_rows": item.get("rows") or 1}
+    reading = plates.read(iso, item["text"], item.get("chars"))
+    if reading.changed and reading.score >= .05:
+        likely = reading.score >= .15
+        fields["plate"] = reading.text if likely else item["text"]
+        fields["plate_alt"] = item["text"] if likely else reading.text
+        fields["plate_conf"] = round(min(item["conf"], .5 + reading.score / 2), 4)
+    return fields
 
 
 def _prefetch(rows, workers: int, *, need_small: bool = True, need_pixels: bool = True):
@@ -209,126 +356,3 @@ def _prefetch(rows, workers: int, *, need_small: bool = True, need_pixels: bool 
             if nxt is not None:
                 q.append(ex.submit(load, nxt))
             yield fut.result()
-
-
-def merge_lm(fields: dict, lm: dict, current: dict) -> None:
-    if lm.get("make"):
-        fields["make"] = lm["make"]
-        fields["model"] = lm.get("model") or ""
-        fields["car_src"] = "lm"
-    lp = lm.get("plate") or ""
-    plate = fields.get("plate", current.get("plate")) or ""
-    pconf = fields.get("plate_conf", current.get("plate_conf")) or 0
-    if lp:
-        if lp == plate:
-            fields["plate_conf"] = max(pconf, 0.95)
-            fields["plate_alt"] = None
-        elif not plate:
-            fields["plate"] = lp
-            fields["plate_conf"] = round(0.6 * min(1.0, max(0.0, lm.get("confidence", 0.5))), 3)
-        else:
-            fields["plate_alt"] = lp
-    lc = lm.get("country") or ""
-    cc = fields.get("plate_country", current.get("plate_country")) or ""
-    cconf = fields.get("country_conf", current.get("country_conf")) or 0
-    if lc and lc in countries.COUNTRIES:
-        if lc == cc:
-            fields["country_conf"] = max(cconf, 0.9)
-        elif not cc or cconf < 0.5:
-            fields["plate_country"] = lc
-            fields["country_conf"] = 0.6
-
-
-def analyze(job, scope: str = "new", ids: list[int] | None = None, use_alpr: bool = True,
-            use_lm: bool | None = None, use_gpu: bool | None = None) -> None:
-    lm_cfg = cfg["lmstudio"]
-    use_lm = lm_cfg["enabled"] if use_lm is None else use_lm
-    if scope == "ids":
-        rows = db.q(f"SELECT * FROM photos WHERE id IN ({','.join('?' * len(ids))}) AND stage<>'new' ORDER BY id", ids) if ids else []
-    elif scope == "all":
-        rows = db.q("SELECT * FROM photos WHERE stage IN ('scanned','analyzed','error') AND review='pending' AND sha256 IS NOT NULL ORDER BY id")
-    elif scope == "lm_missing":
-        use_alpr, use_lm = False, True
-        rows = db.q("SELECT * FROM photos WHERE stage='analyzed' AND review<>'skip' "
-                    "AND (COALESCE(make,'')='' OR COALESCE(model,'')='') "
-                    "AND (dup_kind IS NULL OR dup_kind='same_plate') ORDER BY id")
-    else:
-        rows = db.q("SELECT * FROM photos WHERE stage='scanned' ORDER BY id")
-    job.total = len(rows)
-    if not rows:
-        job.message = "Nie je čo rozpoznávať."
-        return
-    lm_warning = ""
-    if use_lm:
-        chk = lmstudio.check()
-        if not chk["ok"]:
-            if not use_alpr:
-                raise RuntimeError(f"LM Studio nie je dostupné ({lm_cfg['url']}): {chk['error']}")
-            lm_warning = " LM Studio nebolo dostupné."
-            use_lm = False
-    if use_alpr:
-        job.message = "Načítavam modely rozpoznávania…"
-        get_alpr(use_gpu)
-    n_ok = n_plate = n_lm = lm_errors = 0
-    workers = 0 if use_gpu is True else cfg["recognition"].get("prefetch_workers", 0)
-    for row, loaded, err in _prefetch(rows, workers, need_small=use_lm, need_pixels=use_alpr):
-        job.check()
-        pid = row["id"]
-        if loaded is None:
-            db.update(pid, stage="error", error=f"Nedá sa otvoriť: {err}")
-            job.step(1)
-            continue
-        img, small = loaded
-        fields: dict = {}
-        try:
-            if use_alpr:
-                items = detect_plates(img, use_gpu)
-                best = best_plate(items)
-                fields["plates_json"] = json.dumps(items, ensure_ascii=False)
-                if best:
-                    iso, cconf = decide_country(best, row.get("loc_country"))
-                    fields.update(plate=best["text"], plate_conf=best["conf"], plate_country=iso,
-                                  country_conf=round(cconf, 3), bbox=json.dumps(best["bbox"]), plate_alt=None)
-                    n_plate += 1
-                else:
-                    fields.update(plate="", plate_conf=0, plate_country=row.get("loc_country"),
-                                  country_conf=0.3 if row.get("loc_country") else 0, bbox=None, plate_alt=None)
-            if use_lm and (not lm_cfg.get("only_missing_make") or not row.get("make") or scope == "lm_missing"):
-                try:
-                    lm = lmstudio.analyze(small, fields.get("plate", row.get("plate") or ""))
-                    if not lm:
-                        raise ValueError("Odpoveď neobsahuje údaje o aute.")
-                    if scope == "lm_missing":
-                        # Doplnenie údajov o aute nesmie meniť posúdenú ŠPZ ani krajinu.
-                        if not row.get("make") and lm.get("make"):
-                            fields["make"] = lm["make"]
-                        same_make = not row.get("make") or row["make"].casefold() == (lm.get("make") or "").casefold()
-                        if not row.get("model") and lm.get("model") and same_make:
-                            fields["model"] = lm["model"]
-                        if fields:
-                            fields["car_src"] = "lm"
-                    else:
-                        merge_lm(fields, lm, row)
-                    if "make" in fields or "model" in fields:
-                        n_lm += 1
-                except Exception as e:  # noqa: BLE001
-                    lm_errors += 1
-                    if not lm_warning:
-                        lm_warning = f" LM Studio: {e}"
-            if use_alpr:
-                fields.update(stage="analyzed", error=None)
-            # Nezadržiavať zámok databázy počas ďalšieho volania LM Studia.
-            if fields:
-                db.update(pid, **fields)
-            n_ok += 1
-        except Exception as e:  # noqa: BLE001
-            db.update(pid, stage="error", error=f"Rozpoznávanie zlyhalo: {e}")
-        job.step(1, f"Spracované {job.done + 1}/{job.total}")
-    job.message = f"Hotovo: spracované {n_ok}/{job.total}."
-    if use_alpr:
-        job.message += f" ŠPZ nájdená na {n_plate} fotkách."
-        if _runtime.get("reason"):
-            job.message += " " + _runtime["reason"]
-    if use_lm:
-        job.message += f" Doplnené autá: {n_lm}, chyby LM Studia: {lm_errors}."
-    job.message += lm_warning

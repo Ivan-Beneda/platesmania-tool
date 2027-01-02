@@ -24,6 +24,22 @@ def render(template: str, values: dict) -> str:
     return re.sub(r"\s+", " ", out).strip()
 
 
+def place_text(row: dict) -> str:
+    """Miesto pre web ako mesto, región a krajina (bod 14.1). Presná adresa sa neuvádza."""
+    parts = (row.get("place"), row.get("region"), countries.name_en(row.get("loc_country")))
+    return ", ".join(dict.fromkeys(p for p in parts if p))
+
+
+def site_text(row: dict) -> str:
+    """Text do poľa Additional information: vlastný popis, inak šablóna z mapovania polí, a miesto fotenia."""
+    spec = next((f for f in cfg["upload"]["fields"] if f.get("key") == "comment" and f.get("enabled", True)), {})
+    own = (row.get("description") or "").strip() or render(spec.get("value") or "", photo_values(row))
+    where = place_text(row) if cfg["upload"]["place_in_description"] else ""
+    if not where or (row.get("place") or "").casefold() in own.casefold():
+        return own
+    return f"{own}{'' if own[-1] in '.!?' else '.'} {where}" if own else where
+
+
 def photo_values(row: dict) -> dict:
     taken = row.get("taken_at") or ""
     date = taken[:10]
@@ -53,6 +69,7 @@ def photo_values(row: dict) -> dict:
         "loc_country": row.get("loc_country") or "",
         "loc_country_name": countries.name_en(row.get("loc_country")),
         "place_part": f", {place}" if place else "",
+        "place_full": place_text(row),
         "lat": "" if row.get("lat") is None else f"{row['lat']:.6f}",
         "lon": "" if row.get("lon") is None else f"{row['lon']:.6f}",
         "file": row.get("file", ""),

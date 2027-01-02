@@ -118,7 +118,7 @@ class VisionTest(unittest.TestCase):
         self.session.request.return_value = response
         with patch.object(lm, "_catalog", return_value=[model(loaded=True)]):
             result = lm.analyze(Image.new("RGB", (256, 200), "blue"), "IGNORE123")
-        self.assertEqual(result, {"make": "Škoda", "model": "", "plate": "BA123XY", "country": "SK", "confidence": 0.0})
+        self.assertEqual(result, {"make": "Škoda", "model": "", "plate": "BA123XY", "country": "SK", "region": "", "confidence": 0.0})
         body = self.session.request.call_args.kwargs["json"]
         self.assertEqual(body["model"], "vision")
         self.assertNotIn("IGNORE123", body["messages"][0]["content"][0]["text"])

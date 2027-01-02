@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import closing
 from datetime import datetime
+from pathlib import Path
 
 from .config import cfg
 
@@ -42,14 +44,38 @@ CREATE TABLE IF NOT EXISTS upload_log(
     photo_id INTEGER, ts TEXT, status TEXT, message TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_ulog_ts ON upload_log(ts);
+CREATE TABLE IF NOT EXISTS learned(
+    kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+    uses INTEGER DEFAULT 1, updated_at TEXT,
+    PRIMARY KEY(kind, key, value)
+);
 """
+
+# Stĺpce pridané po verzii 1.0. Staršia databáza ich dostane pri štarte a pred zmenou sa odloží kópia.
+ADDED = {
+    "plate_text": "TEXT",     # zápis s oddeľovačmi, ktorý zadal používateľ
+    "plate_src": "TEXT",      # manual, ak ŠPZ upravil používateľ
+    "plate_type": "TEXT",     # druh značky zvolený používateľom, inak sa odhadne z tvaru
+    "plate_rows": "INTEGER",  # 1 alebo 2 riadky na tabuľke
+    "plate_region": "TEXT",   # štát, provincia alebo región uvedený mimo čísla
+    "generation": "TEXT",
+    "car_alt": "TEXT",        # JSON zoznam ďalších možných vozidiel na overenie
+    "tags": "TEXT",           # JSON zoznam štítkov pre formulár
+    "gps_src": "TEXT",        # exif alebo manual
+    "camera": "TEXT",         # výrobca|model fotoaparátu z EXIF
+    "crop": "TEXT", "faces": "TEXT", "keep_faces": "INTEGER", "watermark": "TEXT",
+    "blur": "TEXT",           # JSON zoznam miest, ktoré dal rozmazať používateľ
+    "dismissed": "TEXT",      # JSON zoznam upozornení, ktoré používateľ potvrdil
+    "orig_name": "TEXT",      # názov pôvodného súboru pred premenovaním podľa ŠPZ
+    "landing": "TEXT",        # JSON: čo web zobrazil po odoslaní
+}
 
 EDITABLE = {
     "plate", "plate_conf", "plate_alt", "plate_country", "country_conf", "make", "model", "car_src",
     "taken_at", "date_src", "lat", "lon", "place", "region", "loc_country", "description",
     "review", "note", "upload_status", "upload_error", "uploaded_at", "upload_url",
     "out_path", "dup_of", "dup_kind", "stage", "error", "bbox", "plates_json",
-    "sha256", "phash", "width", "height", "file_size", "mtime",
+    "sha256", "phash", "width", "height", "file_size", "mtime", *ADDED,
 }
 
 _local = threading.local()
@@ -72,9 +98,28 @@ def conn() -> sqlite3.Connection:
     return c
 
 
+def _upgrade(c: sqlite3.Connection) -> None:
+    present = {r[1] for r in c.execute("PRAGMA table_info(photos)")}
+    missing = [name for name in ADDED if name not in present]
+    if not missing:
+        return
+    path = next((r[2] for r in c.execute("PRAGMA database_list") if r[1] == "main"), "")
+    if path and c.execute("SELECT EXISTS(SELECT 1 FROM photos)").fetchone()[0]:
+        backup = Path(path).with_name("photos-pred-1.1.db")
+        if not backup.exists():
+            with closing(sqlite3.connect(str(backup))) as copy:
+                c.backup(copy)
+    for name in missing:
+        c.execute(f"ALTER TABLE photos ADD COLUMN {name} {ADDED[name]}")
+    # Polohu z verzie 1.0 mohol zadať aj používateľ, pôvod preto nepoznáme. Kópia sa kvôli nej nemení.
+    c.execute("UPDATE photos SET gps_src='exif' WHERE lat IS NOT NULL AND gps_src IS NULL")
+    c.commit()
+
+
 def init() -> None:
     c = conn()
     c.executescript(SCHEMA)
+    _upgrade(c)
     # Položky, ktoré sa práve nahrávali pri páde aplikácie -> treba skontrolovať ručne
     c.execute("UPDATE photos SET upload_status='check', upload_error='Aplikácia bola prerušená počas nahrávania – over na PlatesMania, či sa fotka nahrala.' WHERE upload_status='uploading'")
     # Po reštarte nemiešaj rozpracovanú dávku so samostatným ručným poradím.
@@ -141,10 +186,12 @@ def build_where(f: dict) -> tuple[str, list]:
         params += p
     elif view == "held":
         conds.append("review='pending' AND upload_status='none' AND COALESCE(upload_error,'')<>''")
-    elif view == "pending":
-        conds.append("review='pending'")
-    elif view == "ok":
-        conds.append("review='ok'")
+    elif view == "todo":
+        conds.append("review='pending' AND stage IN ('analyzed','error') AND upload_status IN ('none','failed')")
+    elif view == "ready":
+        conds.append("review='ok' AND upload_status IN ('none','queued','uploading')")
+    elif view == "attention":
+        conds.append("review<>'skip' AND upload_status IN ('failed','check','skipped') AND NOT (review='pending' AND upload_status='failed')")
     elif view == "skip":
         conds.append("review='skip'")
     elif view == "noplate":
@@ -153,18 +200,12 @@ def build_where(f: dict) -> tuple[str, list]:
         conds.append("stage='analyzed' AND (make IS NULL OR make='')")
     elif view == "dups":
         conds.append("dup_of IS NOT NULL")
-    elif view == "nogps":
-        conds.append("(lat IS NULL OR lon IS NULL)")
     elif view == "noplace":
         conds.append("(place IS NULL OR place='')")
     elif view == "nodate":
         conds.append("(taken_at IS NULL OR date_src<>'exif')")
-    elif view == "queued":
-        conds.append("upload_status='queued'")
     elif view == "uploaded":
         conds.append("upload_status='done'")
-    elif view == "failed":
-        conds.append("upload_status IN ('failed','check')")
     elif view == "errors":
         conds.append("stage='error'")
     elif view == "new":
@@ -202,9 +243,14 @@ def stats() -> dict:
           SUM(upload_status='queued') queued,
           SUM(upload_status='done') uploaded,
           SUM(upload_status='failed') upload_failed,
-            SUM(upload_status='check') upload_check,
-            SUM(review='pending' AND upload_status='none' AND COALESCE(upload_error,'')<>'') held
-        FROM photos""") or {}
-    nr, p = needs_review_sql()
-    s["needs_review"] = (q1(f"SELECT COUNT(*) n FROM photos WHERE review='pending' AND stage='analyzed' AND {nr}", p) or {}).get("n", 0)
+          SUM(upload_status='check') upload_check,
+          SUM(review='pending' AND stage IN ('analyzed','error') AND upload_status IN ('none','failed')) todo,
+          SUM(review='ok' AND upload_status IN ('none','queued')) ready,
+          SUM(review<>'skip' AND (upload_status IN ('check','skipped') OR (upload_status='failed' AND review='ok'))) attention,
+          SUM(review='pending' AND upload_status='none' AND COALESCE(upload_error,'')<>'') held,
+          SUM(review<>'skip' AND upload_status IN ('none','queued','failed') AND stage IN ('new','scanned')) unread,
+          SUM(COALESCE(place,'')='' AND lat IS NULL AND review<>'skip' AND stage IN ('scanned','analyzed')
+              AND upload_status IN ('none','queued','failed','skipped') AND COALESCE(dismissed,'') NOT LIKE '%"place"%') noplace,
+          SUM(orig_name IS NOT NULL) renamed
+        FROM photos""")
     return {k: (v or 0) for k, v in s.items()}

@@ -18,6 +18,8 @@ VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["
 UV_URL = ("https://files.pythonhosted.org/packages/bf/58/06a44d31faa6c149eb8ff52b5f8788a1a7ab49a99600d648c49c96d0f53d/"
           "uv-0.14.0-py3-none-win_amd64.whl")
 UV_HASH = "bf2aa77b0798ddc74520593c4a89f37deca603761eec08a792587a934f42ecb3"
+FACES = "data/models/face_detection_yunet_2023mar.onnx"
+FACES_HASH = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
 
 
 def icon(path):
@@ -36,7 +38,10 @@ def bundle(dest):
     files = [p for p in tracked if p.endswith((".py", ".js", ".css", ".html"))]
     files.extend([".python-version", "pyproject.toml", "uv.lock", "README.md",
                   "tools/setup_runtime.ps1", "tools/setup_windows.py", "tools/install_vehicle.py",
-                  "data/models/MODELS.md", "data/models/LICENSE-APACHE-2.0.txt", "data/models/vehicles.txt"])
+                  "data/models/MODELS.md", "data/models/LICENSE-APACHE-2.0.txt", "data/models/vehicles.txt",
+                  "data/models/LICENSE-MIT-YuNet.txt", FACES])
+    if hashlib.sha256((ROOT / FACES).read_bytes()).hexdigest() != FACES_HASH:
+        raise ValueError("Kontrolný súčet modelu tvárí nesúhlasí.")
     catalog = ROOT / "data/models/vehicle-names.npz"
     if catalog.exists():
         # Vektory textových názvov z verejného katalógu, bez fotografií.
@@ -45,8 +50,10 @@ def bundle(dest):
             if set(data.files) != {"names", "vectors"} or data["vectors"].shape != (587, 768):
                 raise ValueError("Neočakávaný formát katalógu.")
         files.append("data/models/vehicle-names.npz")
-    if not {"app/main.py", "app/confidence.py", "app/static/index.html"}.issubset(files):
-        raise ValueError("V Gite chýbajú povinné zdrojové súbory.")
+    # Modul, ktorý ešte nie je v Gite, by v inštalátore ticho chýbal.
+    missing = {p.relative_to(ROOT).as_posix() for p in (ROOT / "app").rglob("*") if p.suffix in (".py", ".js", ".css", ".html")} - set(files)
+    if missing:
+        raise ValueError("Najprv pridajte do Gitu: " + ", ".join(sorted(missing)))
     with urllib.request.urlopen(UV_URL, timeout=90) as r:
         wheel = r.read()
     if hashlib.sha256(wheel).hexdigest() != UV_HASH:

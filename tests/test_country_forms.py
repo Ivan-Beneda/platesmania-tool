@@ -1,119 +1,90 @@
-"""Izolovaný test výberu galérie a rozdelených polí ŠPZ. Všetky požiadavky zachytí Playwright."""
-import sys
+"""Výber typu, vzhľadu a rozdelenie ŠPZ do polí podľa ponuky webu. Bez prehliadača."""
 import unittest
-from copy import deepcopy
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
-from PIL import Image
-from playwright.sync_api import sync_playwright
+from helpers import AppTest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from gallery import SK_LOOKS, SK_REGIONS, SK_TYPES
 
-BASE = "http://127.0.0.1:8001"
-PICK = """
-<select id="mySelect" name="country">
-  <option value="si">Slovenia</option><option value="sk">Slovakia</option><option value="cz">Czechia</option>
-</select>
-<button id="checkbutton" type="button" onclick="location.href='/'+mySelect.value+'/add'">Next</button>
-"""
-FORM = """
-<form method="post" action="/submit" enctype="multipart/form-data">
-  <input id="filename" type="file">
-  <select name="marka"><option value="1">Skoda</option></select>
-  <select name="model"><option value="1">Citigo</option></select>
-  {plate}
-  <button type="submit">Submit</button>
-</form>
-"""
-SK = """
-<select id="ctype" onchange="const vanity=this.value==='9';
-    document.querySelector('#ordinary').hidden=vanity; document.querySelector('#nomerpl').hidden=!vanity">
-  <option value="1">Standard</option><option value="9">Vanity Plates</option>
-</select>
-<span id="ordinary"><select id="region"><option>-</option><option>BA</option></select><input id="digit"></span>
-<input id="let2"><input id="nomerpl" hidden>
-"""
-CZ = """
-<select id="ctype"><option value="1">Standard</option></select>
-<input id="b1"><select id="region"><option>-</option><option>A</option></select>
-<input id="b2"><input id="digit1">
-"""
+from app import learning, pmform
+
+TYPES = [(str(v), label) for v, label in SK_TYPES]
+LOOKS = [(str(v), label) for v, label in SK_LOOKS]
 
 
-class CountryForms(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        from app.config import DEFAULTS, cfg
+def field(key, x, options=None, max_length=0, y=0):
+    return {"index": x, "tag": "SELECT" if options is not None else "INPUT", "key": key, "max": max_length, "x": x * 50, "y": y, "h": 30,
+            "value": "", "options": [(str(i), o) for i, o in enumerate(options)] if options is not None else []}
 
-        folder = cls.enterClassContext(TemporaryDirectory())
-        settings = deepcopy(DEFAULTS)
-        settings["data_dir"] = folder
-        settings["upload"].update(base_url=BASE, auto_submit=True)
-        for field in settings["upload"]["fields"]:
-            field["wait_after_ms"] = 0
-        cls.enterClassContext(patch.object(cfg, "data", settings))
-        from app.uploader import FormError, Uploader
 
-        cls.error = FormError
-        cls.uploader = Uploader()
-        cls.photo = Path(folder) / "photo.jpg"
-        Image.new("RGB", (64, 32), "white").save(cls.photo)
-        pw = cls.enterClassContext(sync_playwright())
-        cls.browser = pw.chromium.launch(headless=True)
-        cls.addClassCleanup(cls.browser.close)
+class FormChoices(AppTest):
+    def test_type_on_the_slovak_form(self):
+        for plate, expected, sure in [("KK418BH", "1", True), ("AA602BZ", "1", True), ("ZVL4IAM", "9", True), ("EL123AB", "12", True),
+                                      ("CA09901", "20", True), ("C123AB", "21", True), ("BAVA123", "3", True), ("VA123AB", "14", True),
+                                      ("BAM123", "5", True), ("BAH123", "6", True), ("BAS123", "7", True), ("EE12345", "13", True)]:
+            with self.subTest(plate=plate):
+                value, _, certain = pmform.choose_type(TYPES, {"plate": plate, "plate_country": "SK"})
+                self.assertEqual((value, certain), (expected, sure))
+        # Zvolený typ má prednosť pred tvarom.
+        self.assertEqual(pmform.choose_type(TYPES, {"plate": "BA123AB", "plate_country": "SK", "plate_type": "motorcycle"})[0], "2")
+        self.assertIsNone(pmform.choose_type([], {"plate": "BA123AB"}))
 
-    def setUp(self):
-        self.page = self.browser.new_page()
-        self.addCleanup(self.page.close)
-        self.requests = []
-        pages = {"/add": PICK, "/sk/add": FORM.format(plate=SK), "/cz/add": FORM.format(plate=CZ)}
+    def test_type_labels_of_other_countries(self):
+        offer = [("1", "Regular plates"), ("2", "Motorbike"), ("7", "Temporary plates"), ("8", "Electric vehicles"), ("9", "Oldtimer")]
+        for plate, iso, expected in [("BMA1234", "DE", "1"), ("BMA1234E", "DE", "8"), ("BMA1234H", "DE", "9"), ("WW123AB", "FR", "7"),
+                                     ("12345", "AE", "1")]:
+            with self.subTest(plate=plate):
+                self.assertEqual(pmform.choose_type(offer, {"plate": plate, "plate_country": iso})[0], expected)
+        # Ponuka bez známeho slova sa dá použiť, používateľ ju však overí.
+        value, _, sure = pmform.choose_type([("4", "Typ A"), ("5", "Typ B")], {"plate": "EL12345", "plate_country": "NO"})
+        self.assertEqual((value, sure), ("4", False))
 
-        def intercept(route):
-            path = route.request.url.removeprefix(BASE)
-            self.requests.append((route.request.method, path))
-            if route.request.method != "GET" or path not in pages:
-                route.abort()
-                return
-            route.fulfill(content_type="text/html", body=pages[path])
+    def test_look(self):
+        for fields, expected in [({"plate": "KK418BH"}, "1"), ({"plate": "AA602BZ"}, "11"), ({"plate": "CA09901", "plate_rows": 2}, "4"),
+                                 ({"plate": "AA602BZ", "plate_rows": 2}, "12")]:
+            with self.subTest(fields=fields):
+                self.assertEqual(pmform.choose_look(LOOKS, {"plate_country": "SK", **fields})[0], expected)
+        row = {"plate_country": "SK", "plate": "KK418BH"}
+        learning.remember("look", learning.look_key(row), LOOKS[1][1])
+        self.assertEqual(pmform.choose_look(LOOKS, row)[0], "2")
 
-        self.page.route("**/*", intercept)
-        self.uploader._goto_add(self.page)
-        self.assertEqual(self.page.locator("input[type=file]").count(), 0)
+    def test_plate_is_split_into_visible_fields(self):
+        sk = [field("region", 0, ["-", *SK_REGIONS]), field("digit", 1, max_length=3), field("let2", 2, max_length=2)]
+        vanity = [field("let2", 0, max_length=2), field("nomerpl", 1, max_length=5)]
+        cz = [field("b1", 0, max_length=1), field("region", 1, list("ABCEHJKLMPSTUZ")), field("b2", 2, max_length=1), field("digit1", 3, max_length=4)]
+        cz_prague = [field("b1", 0, max_length=1), field("region", 1, list("ABCEHJKLMPSTUZ")), field("let1", 2, max_length=2), field("digit1", 3, max_length=3)]
+        for iso, plate, fields, expected in [("SK", "KK418BH", sk, ["KK", "418", "BH"]), ("SK", "ZVL4IAM", vanity, ["ZV", "L4IAM"]),
+                                             ("CZ", "1AB0234", cz, ["1", "A", "B", "0234"]), ("CZ", "1AAA000", cz_prague, ["1", "A", "AA", "000"]),
+                                             ("IT", "AB123CD", [field("nomer", 0, max_length=10)], ["AB123CD"]),
+                                             ("PL", "WA12345", [field("let1", 0, max_length=3), field("digit", 1, max_length=5)], ["WA", "12345"])]:
+            with self.subTest(plate=plate):
+                parts, clear = pmform.split(fields, {"plate": plate, "plate_country": iso})
+                self.assertEqual(([p["text"] for p in parts], clear), (expected, True))
 
-    def fill(self, country, plate):
-        values = {"country": country, "plate": plate, "file": str(self.photo), "make": "Škoda", "model": "Citigo"}
-        warnings = self.uploader._fill(self.page, values, trial=True)
-        expected = f"/{country.lower()}/add"
-        self.assertEqual(self.requests, [("GET", "/add"), ("GET", expected)])
-        self.assertEqual(self.page.url, BASE + expected)
-        self.assertEqual(self.page.locator("#filename").evaluate("el => el.files[0].name"), self.photo.name)
-        return warnings
+    def test_ambiguous_split_uses_typed_separators(self):
+        de = [field("region", 0, ["B", "BM", "M"]), field("let1", 1, max_length=2), field("digit", 2, max_length=4)]
+        parts, clear = pmform.split(de, {"plate": "BMA1234", "plate_country": "DE"})
+        self.assertFalse(clear)
+        for typed, expected in [("B MA 1234", ["B", "MA", "1234"]), ("BM-A 1234", ["BM", "A", "1234"])]:
+            parts, clear = pmform.split(de, {"plate": "BMA1234", "plate_country": "DE", "plate_text": typed})
+            self.assertEqual(([p["text"] for p in parts], clear), (expected, True))
 
-    def fields(self, *ids):
-        return [self.page.locator("#" + name).input_value() for name in ids]
+    def test_plate_that_does_not_fit_is_left_to_the_user(self):
+        sk = [field("region", 0, ["BA", "KK"]), field("digit", 1, max_length=3), field("let2", 2, max_length=2)]
+        self.assertEqual(pmform.split(sk, {"plate": "ABCDEFGH", "plate_country": "SK"}), ([], False))
+        self.assertEqual(pmform.split(sk, {"plate": "", "plate_country": "SK"}), ([], False))
 
-    def test_slovak(self):
-        self.assertEqual(self.fill("SK", "BA012AB"), [])
-        self.assertEqual(self.fields("ctype", "region", "digit", "let2", "nomerpl"), ["1", "BA", "012", "AB", ""])
-
-    def test_vanity(self):
-        self.assertTrue(self.fill("SK", "BATEST1"))
-        self.assertEqual(self.fields("ctype", "let2", "nomerpl", "digit"), ["9", "BA", "TEST1", ""])
-
-    def test_czech(self):
-        self.assertEqual(self.fill("CZ", "1AB0234"), [])
-        self.assertEqual(self.fields("b1", "region", "b2", "digit1"), ["1", "A", "B", "0234"])
-
-    def test_malformed_plate(self):
-        self.assertTrue(any("ŠPZ" in warning for warning in self.fill("SK", "ABC")))
-        self.assertEqual(self.fields("region", "digit", "let2", "nomerpl"), ["-", "", "", ""])
-
-    def test_missing_country(self):
-        with self.assertRaisesRegex(self.error, "nie je v ponuke"):
-            self.fill("PL", "WA12345")
-        self.assertEqual(self.requests, [("GET", "/add")])
+    def test_vehicle_names(self):
+        makes = [("0", "I don`t know"), ("1", "Mercedes-Benz"), ("2", "Skoda"), ("3", "VW"), ("500", "Fiat")]
+        for make, expected in [("Škoda", "2"), ("Mercedes-Benz", "1"), ("Volkswagen", "3"), ("500", None), ("Lada", None)]:
+            with self.subTest(make=make):
+                found = pmform.match_name(makes, [make, *pmform.MAKE_NAMES.get(pmform.name_key(make), [])])
+                self.assertEqual(found and found[0], expected)
+        models = [("1", "E-Klasse"), ("2", "EQE"), ("3", "GLC-Klasse"), ("4", "Octavia"), ("5", "3-Series"), ("6", "500"), ("7", "500L"), ("8", "500L")]
+        for make, model, expected in [("Mercedes-Benz", "E-Class", "1"), ("Mercedes-Benz", "GLC", "3"), ("BMW", "3 Series", "5"),
+                                      ("Fiat", "500", "6"), ("Fiat", "500L", None), ("Škoda", "Octav", None)]:
+            with self.subTest(model=model):
+                found = pmform.match_name(models, pmform.model_names(make, model))
+                self.assertEqual(found and found[0], expected)
 
 
 if __name__ == "__main__":

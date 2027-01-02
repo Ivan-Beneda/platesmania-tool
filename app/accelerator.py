@@ -17,7 +17,8 @@ def _nvidia() -> tuple[str, int]:
     try:
         info = subprocess.run(
             ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
-            timeout=3, capture_output=True, text=True, check=True,
+            timeout=20,  # Uspatá karta v notebooku sa prebúdza aj niekoľko sekúnd. Kratší limit by celé spustenie nechal na procesore.
+            capture_output=True, text=True, check=True,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         name, memory = info.stdout.splitlines()[0].rsplit(",", 1)

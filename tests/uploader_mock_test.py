@@ -1,4 +1,4 @@
-"""Test nahrávania proti lokálnemu falošnému formuláru (nie proti PlatesMania).
+"""Nahrávanie do všeobecného formulára podľa vlastného mapovania polí. Nič neopustí počítač.
 
 Spustenie:  uv run python tests/uploader_mock_test.py
 """
@@ -69,51 +69,6 @@ def wait_state(uploader, state, timeout=18):
     raise AssertionError(f"Čakal sa stav {state}. Protokol: {uploader.status()['log']}")
 
 
-def check_dynamic_form(base_url, photo):
-    from playwright.sync_api import sync_playwright
-    from app.uploader import Uploader
-    from app.values import photo_values
-
-    html = """<input placeholder="Year" id="unrelated">
-    <form method="post"><input type="file" id="filename"><select id="ctype"><option>1</option></select>
-    <input id="b1"><select id="region"><option>A</option></select><input id="b2"><input id="digit1">
-    <select name="markaavto" onchange="setTimeout(() => {
-        model.hidden = false; model.add(new Option('500', '9')); }, 180)">
-        <option value="">-</option><option value="1">Fiat</option></select>
-    <select id="model" name="model" hidden><option value="">-</option>
-        <option value="500">Panda</option></select>
-    <input placeholder="Year"><input placeholder="Month"><input placeholder="Day">
-    <input placeholder="Photo location"><button type="submit">Send</button></form>"""
-    tool = Uploader()
-    data = photo_values(dict(plate_country="CZ", plate="1AB1234", make="Fiat", model="500",
-                             date_src="manual", taken_at="2026-03-08", place="Praha", file=str(photo)))
-    with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=True)
-        page = browser.new_page()
-        requests = []
-        page.on("request", lambda r: requests.append(r.method))
-        page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html))
-        page.goto(base_url + "/cz/add")
-        warnings = tool._fill(page, data, trial=True)
-        assert page.locator("#model").input_value() == "9"
-        assert not tool._select(page.locator("#model"), ["9"], {"key": "model", "wait_options_ms": 0})
-        assert page.locator("#unrelated").input_value() == ""
-        assert len(warnings) == 1 and "miesto" in warnings[0]
-        form = page.locator("form")
-        assert form.locator("input[placeholder]").evaluate_all("els => els.map(el => el.value)") == [
-            "2026", "03", "08", "Praha"]
-        year = form.locator('[placeholder="Year"]')
-        year.fill("")
-        assert not tool._photo_date(page, form, data | {"date_src": "file"}, "08.03.2026")
-        assert year.input_value() == ""
-        assert not tool._photo_date(page, form, data | {"date_src": "exif"}, "08.03.2026")
-        assert year.input_value() == "2026"
-        year.fill("2025")
-        assert tool._photo_date(page, form, data, "08.03.2026")
-        assert year.input_value() == "2025" and requests == ["GET"]
-        browser.close()
-
-
 def check_batch(uploader, db, up, srv, folder):
     from PIL import Image
 
@@ -122,8 +77,8 @@ def check_batch(uploader, db, up, srv, folder):
         Image.new("RGB", (800, 600), (20 * n, 25, 30)).save(src)
         digest = hashlib.sha256(src.read_bytes()).hexdigest()
         db.x("""INSERT INTO photos(src_path, stage, plate, plate_country, make, model, sha256,
-                review, upload_status, upload_error, out_path)
-                VALUES (?, 'analyzed', ?, 'SK', 'Škoda', 'Citigo', ?, 'ok', 'queued', ?, ?)""",
+                review, upload_status, upload_error, out_path, width, height, faces, watermark)
+                VALUES (?, 'analyzed', ?, 'SK', 'Škoda', 'Citigo', ?, 'ok', 'queued', ?, ?, 800, 600, '[]', '')""",
              (str(src), f"AA{n:03}BB", digest, db.BATCH_MARKER if marker else None, str(stale)))
         return db.q1("SELECT * FROM photos WHERE src_path=?", (str(src),))
 
@@ -168,7 +123,7 @@ def check_batch(uploader, db, up, srv, folder):
     paused = wait_state(uploader, "paused")["batch"]
     assert paused["active"] and paused["paused"] and paused["remaining"] == 1
     assert db.get(pending["id"]) == pending
-    assert not uploader.command("start") and not uploader.command("resume", manual_id=unrelated["id"])
+    assert not uploader.command("start") and not uploader.command("resume", only=[unrelated["id"]])
     srv.form = FORM
     assert uploader.command("resume")
     assert wait_state(uploader, "idle")["batch"]["done"] == 1
@@ -228,7 +183,6 @@ def main():
 
             img = Path(tmp) / "photo.jpg"
             Image.new("RGB", (800, 600), "navy").save(img)
-            check_dynamic_form(up["base_url"], img)
             db.x("""INSERT INTO photos(src_path, plate, plate_country, make, model, review, upload_status)
                     VALUES (?, 'AA123BB', 'SK', 'Škoda', 'Citigo', 'ok', 'queued')""", (str(img),))
             assert uploader.command("start")

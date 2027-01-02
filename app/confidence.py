@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-import re
 import unicodedata
 
-from . import countries, recognize
+from . import countries, learning, plates, recognize, rules
 from .config import cfg
 
-# Iba tvary, ktoré vieme jednoznačne rozdeliť do polí formulára.
-_STANDARD = {"SK": r"[A-Z]{2}[0-9]{3}[A-Z]{2}", "CZ": r"[0-9][A-Z][A-Z0-9][0-9]{4}"}
+# Formulár týchto krajín je vyskúšaný. Ostatné treba najprv raz odoslať ručne.
+_VERIFIED = {"SK", "CZ"}
 
 
 def _score(value, minimum=0.0) -> bool:
@@ -69,10 +68,14 @@ def review_reason(row: dict, detail: dict, mode: str) -> str:
     plate, country = row.get("plate"), row.get("plate_country")
     if not plate or not country:
         return "Chýba ŠPZ alebo jej krajina."
-    if not isinstance(country, str) or country not in _STANDARD:
-        return "Automatické nahrávanie podporuje bežné slovenské a české ŠPZ."
-    if not isinstance(plate, str) or not re.fullmatch(_STANDARD[country], plate):
+    if not isinstance(country, str) or country not in countries.COUNTRIES:
+        return "Skontrolujte krajinu ŠPZ."
+    if not isinstance(plate, str) or not plates.standard(country, plate) or rules.plate_kind(row) != "standard":
         return "Skontrolujte formát a typ ŠPZ."
+    if country not in _VERIFIED and not learning.known("trusted", country):
+        return f"Prvú fotku s krajinou {countries.name_sk(country)} odošlite ručne. Nástroj sa tým naučí vyplniť jej formulár."
+    if len(plates.groupings(country, plate)) != 1:
+        return "ŠPZ sa dá rozdeliť do polí viacerými spôsobmi."
 
     items = detail.get("items")
     if not isinstance(items, list) or not items:
@@ -120,4 +123,7 @@ def review_reason(row: dict, detail: dict, mode: str) -> str:
             return "Chýba potvrdenie AI s istotou aspoň 90 %."
         if ai.get("plate") != plate or ai.get("country") != country or not _same_car(row, ai):
             return "AI nepotvrdila rovnakú ŠPZ, krajinu, výrobcu a model."
+    for check in rules.checks(row):
+        if check["level"] in ("bad", "warn"):
+            return f"{check['text']}. {check['hint']}".strip()
     return ""

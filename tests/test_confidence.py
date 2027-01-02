@@ -1,22 +1,26 @@
-"""Pravidlá schvaľovania bez súborov fotiek, databázy alebo siete."""
+"""Kedy sa fotka smie schváliť bez používateľa."""
 
 import json
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
+from helpers import AppTest
+
+from app import learning
 from app.confidence import review_reason
-from app.config import DEFAULTS, cfg
+from app.config import cfg
 
 
-class ConfidenceTest(unittest.TestCase):
+class ConfidenceTest(AppTest):
     def setUp(self):
-        self.enterContext(patch.object(cfg, "data", deepcopy(DEFAULTS)))
+        super().setUp()
         self.item = dict(text="BA123AB", conf=.90, region="Slovakia", region_conf=.80,
                          det_conf=.4078, bbox=[.15, .41, .32, .46], area=3000)
-        self.row = dict(stage="analyzed", review="pending", upload_status="none",
+        self.row = dict(id=1, stage="analyzed", review="pending", upload_status="none", width=1200, height=900,
                         plate="BA123AB", plate_conf=.90, plate_country="SK", country_conf=.80,
-                        bbox=json.dumps(self.item["bbox"]), make="Škoda", model="Fabia", car_src="local")
+                        bbox=json.dumps(self.item["bbox"]), make="Škoda", model="Fabia", car_src="local",
+                        place="Trnava, Slovakia", camera="Samsung|S23", faces="[]", watermark="")
         self.car = dict(make="Skoda", model="Fabia", confidence=.90, source="vehicle", alternatives=[])
         self.ai = dict(make="ŠKODA", model="FABIA", confidence=.90, plate="BA123AB", country="SK")
         self.detail = {"items": [self.item], "local": self.car}
@@ -41,7 +45,7 @@ class ConfidenceTest(unittest.TestCase):
             self.assertTrue(review_reason(self.row | {"upload_status": status}, self.detail, "local"))
 
     def test_unsupported_format_or_ambiguous_plate(self):
-        for plate, code in [("BAHELLO", "SK"), ("1A23", "CZ"), ("BA123AB", "CZ"), ("AB123CD", "IT")]:
+        for plate, code in [("BAHELLO", "SK"), ("1A23", "CZ"), ("BA123AB", "CZ"), ("AB123CD", "IT"), ("CA09901", "SK"), ("ABC", "XX")]:
             row = self.row | dict(plate=plate, plate_country=code)
             detail = self.detail | {"items": [self.item | dict(text=plate, region=code)]}
             self.assertTrue(review_reason(row, detail, "local"), plate)
@@ -86,6 +90,26 @@ class ConfidenceTest(unittest.TestCase):
         for update in [dict(plate="BA123AC"), dict(country=""), dict(make="VW"), dict(model=""),
                        dict(confidence=.899), dict(confidence="0.99")]:
             self.assertTrue(review_reason(self.row, self.detail | {"ai": self.ai | update}, "ai"), update)
+
+    def test_other_countries_after_the_first_manual_upload(self):
+        for plate, code, region in [("AB123CD", "IT", "Italy"), ("WA12345", "PL", "Poland")]:
+            row = self.row | dict(plate=plate, plate_country=code)
+            detail = self.detail | {"items": [self.item | dict(text=plate, region=region)]}
+            self.assertIn("ručne", review_reason(row, detail, "local"))
+            learning.remember("trusted", code, "ok")
+            self.assertEqual(review_reason(row, detail, "local"), "")
+        # Nemeckú značku možno rozdeliť viacerými spôsobmi, preto vždy čaká na používateľa.
+        learning.remember("trusted", "DE", "ok")
+        row = self.row | dict(plate="BMA1234", plate_country="DE")
+        detail = self.detail | {"items": [self.item | dict(text="BMA1234", region="Germany")]}
+        self.assertIn("rozdeliť", review_reason(row, detail, "local"))
+
+    def test_rules_of_the_site_hold_the_photo(self):
+        for update in [dict(watermark="Bazoš"), dict(place=None), dict(camera=None, date_src="file"), dict(width=600, height=450),
+                       dict(faces="[[0.1,0.1,0.2,0.2]]", keep_faces=1), dict(bbox="[0.5,0.41,0.52,0.42]")]:
+            with self.subTest(update=update):
+                detail = self.detail | ({"items": [self.item | {"bbox": json.loads(update["bbox"])}]} if "bbox" in update else {})
+                self.assertTrue(review_reason(self.row | update, detail, "local"))
 
     def test_missing_data_or_conflicts_block_approval(self):
         for update in [{"items": []}, {"items": [None]}, {"items": [{}]}, {"error": "výpadok"},

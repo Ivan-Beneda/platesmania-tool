@@ -1,30 +1,23 @@
 """Regresné testy bez prístupu k živej databáze, fotkám či LM Studiu."""
 
-import copy
 import csv
-import sqlite3
-import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
 
-from app import db, duplicates, exporter, lmstudio, recognize, scanner
-from app.config import DEFAULTS, cfg
+from helpers import AppTest
+
+from app import db, duplicates, exporter, lmstudio, scanner
+from app.config import cfg
 from app.jobs import Cancelled, Job
 
 
-class ProcessingTest(unittest.TestCase):
+class ProcessingTest(AppTest):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(cfg, "data", copy.deepcopy(DEFAULTS)))
-        cfg.data["data_dir"] = str(self.root)
-        connection = sqlite3.connect(":memory:")
-        connection.row_factory = sqlite3.Row
-        self.addCleanup(connection.close)
-        self.enterContext(patch.object(db, "conn", return_value=connection))
-        db.init()
+        super().setUp()
         self.source = self.root / "zdroj.jpg"
         Image.new("RGB", (240, 160), "red").save(self.source)
         scanner.scan(Job("scan"), str(self.root))
@@ -103,22 +96,6 @@ class ProcessingTest(unittest.TestCase):
         with Image.open(dst) as image:
             self.assertEqual(image.size, (120, 80))
 
-    def test_lm_fill_respects_review_and_manual_notes(self):
-        db.update(1, review="ok", make="Ford", note="Poznámka")
-        job = Job("fill")
-        response = dict(make="FORD", model="Ka", plate="XYZ", country="PT")
-        with patch.object(lmstudio, "check", return_value={"ok": True}), \
-                patch.object(lmstudio, "analyze", return_value=response):
-            recognize.analyze(job, "lm_missing")
-        row = db.get(1)
-        self.assertEqual((row["make"], row["model"]), ("Ford", "Ka"))
-        self.assertEqual((row["plate_country"], row["plate"], row["plate_alt"]), ("SK", "BA123AB", None))
-        db.update(1, model=None)
-        with patch.object(lmstudio, "check", return_value={"ok": True}), \
-                patch.object(lmstudio, "analyze", side_effect=ValueError("test")):
-            recognize.analyze(Job("fill"), "lm_missing")
-        self.assertEqual(db.get(1)["note"], "Poznámka")
-
     def test_lm_empty_models_and_changed_model(self):
         def loaded(key):
             return [{"type": "llm", "key": key, "capabilities": {"vision": True}, "loaded_instances": [{"id": key}]}]
@@ -127,6 +104,17 @@ class ProcessingTest(unittest.TestCase):
             self.assertFalse(lmstudio.check()["ok"])
             self.assertEqual(lmstudio.check()["model"], "old")
             self.assertEqual(lmstudio._model(), "new")
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_version_is_the_same_everywhere(self):
+        from app import __version__
+
+        root = Path(__file__).resolve().parents[1]
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+        locked = next(p for p in tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))["package"] if p["name"] == project["name"])
+        self.assertEqual((project["version"], locked["version"]), (__version__, __version__))
+        self.assertIn(f"## {__version__}", (root / "CHANGELOG.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -3,377 +3,400 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PlatesMania · Spracovanie fotiek</title>
-<link rel="stylesheet" href="/static/style.css">
-<link rel="stylesheet" href="/static/studio.css">
+<title>PlatesMania Tool</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect y='5' width='32' height='22' rx='6' fill='%231f5ae0'/%3E%3Cpath d='M9 16h14' stroke='%23fff' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/ui/style.css">
+<link rel="stylesheet" href="/ui/studio.css">
 </head>
 <body>
-<header>
-  <div class="brand"><svg viewBox="0 0 42 32" width="42" height="32" aria-hidden="true"><rect y="2" width="42" height="28" rx="7" fill="#215dec"/><path d="M7 13v-3h5m18 0h5v3M7 19v3h5m18 0h5v-3" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M13 16h16" stroke="#fff" stroke-width="4" stroke-linecap="round"/></svg>PlatesMania</div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-photos" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.6"/><path d="m4 17 5-4 3 2 4-4 4 4"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 18V6a1 1 0 0 1 1-1h5l2.5 2.5H20a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><path d="M13 3 5 13.5h6L11 21l8-10.5h-6Z"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V5m0 0L7.5 9.5M12 5l4.5 4.5M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+  <symbol id="i-crop" viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><path d="M3 16v-3l2-1 2-5a2 2 0 0 1 2-1h6a2 2 0 0 1 2 1l2 5 2 1v3H3Zm3 0v2m12-2v2M6 12h12"/></symbol>
+  <symbol id="i-blur" viewBox="0 0 24 24"><circle cx="12" cy="9" r="4"/><path d="M5 20c0-4 3-6 7-6s7 2 7 6" stroke-dasharray="2 3"/></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9.5 5 7 7-7 7"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 3v5h-5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 7v6m0 3.6v.2"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 11v6m0-9.8V7"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-9 9M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.3"/></symbol>
+</svg>
+
+<header id="top">
+  <a class="brand" href="#pracovna"><svg viewBox="0 0 42 28" aria-hidden="true"><rect width="42" height="28" rx="7"/><path d="M7 11V8h5m18 0h5v3M7 17v3h5m18 0h5v-3"/><path d="M13 14h16" stroke-width="4"/></svg>PlatesMania<span>Tool</span></a>
   <nav id="tabs" aria-label="Hlavná ponuka">
-    <button data-tab="home" class="active">Pracovňa</button>
-    <button data-tab="review">Knižnica</button>
-    <button data-tab="upload">Nahrávanie <span id="queueCount" hidden></span></button>
-    <button data-tab="import">Import</button>
-    <button data-tab="export">Export</button>
-    <button data-tab="settings">Nastavenia</button>
+    <a href="#pracovna">Pracovňa</a>
+    <a href="#kniznica">Knižnica</a>
+    <a href="#nahravanie">Nahrávanie <b id="uploadMark" hidden></b></a>
+    <a href="#nastroje">Nástroje</a>
+    <a href="#nastavenia">Nastavenia</a>
   </nav>
-  <div id="topstatus"></div>
+  <span id="connection" role="status"></span>
 </header>
 
-<div id="jobbar" class="hidden">
-  <div class="jobtext"><b id="jobname"></b> <span id="jobmsg"></span> <span id="jobeta" class="muted"></span></div>
-  <div class="progress"><div id="jobprog"></div></div>
-  <button id="jobcancel" class="small danger">Zrušiť</button>
+<div id="job" role="status" hidden>
+  <div><b id="jobName"></b> <span id="jobText"></span> <span id="jobEta"></span></div>
+  <progress id="jobBar" aria-label="Priebeh úlohy"></progress>
+  <button id="jobCancel" class="small">Zastaviť</button>
 </div>
 
 <main>
-<section id="tab-home" class="tab active">
-  <div class="work-head">
-    <h1>Spracovanie fotiek</h1>
-    <div class="add-actions">
-      <button id="heldPhotos" hidden>Na kontrolu</button>
-      <button id="addPhotos"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Pridať fotky</button>
+<!-- ================= PRACOVŇA ================= -->
+<section id="pracovna" class="page" hidden>
+  <div class="bar">
+    <div id="queues" role="group" aria-label="Fotky podľa stavu">
+      <button data-view="todo">Na kontrolu <b></b></button>
+      <button data-view="ready">Pripravené <b></b></button>
+      <button data-view="attention">Vyriešiť <b></b></button>
+      <button data-view="uploaded">Nahrané <b></b></button>
+      <button data-view="all">Všetky <b></b></button>
     </div>
-  </div>
-  <div id="activeUpload" class="card" hidden>
-    <div><b id="activeTitle"></b><div id="activeText"></div></div>
-    <button id="activePause" hidden>Pozastaviť</button>
-    <button id="activeStop">Zastaviť a vrátiť do poradia</button><button id="activeOpen">Nahrávanie</button>
-  </div>
-  <div id="batchInfo" role="status" hidden>
-    <div><b id="batchTitle"></b><div id="batchFigures"></div></div>
-    <progress id="batchBar" aria-label="Priebeh nahrávania"></progress>
-    <button id="batchReview" hidden>Skontrolovať fotky</button>
-    <button id="batchCheck" hidden>Overiť odoslanie</button>
-  </div>
-  <div class="work-grid">
-    <div class="viewer">
-      <div class="viewer-head">
-        <div class="filename"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-4 3 2 5-6 5 6"/></svg><b id="currentFile">Náhľad</b></div>
-        <button id="previousPhoto" aria-label="Predchádzajúca fotka">‹</button><span id="position">– / –</span><button id="nextPhoto" aria-label="Ďalšia fotka">›</button>
+    <label class="switch" title="LM Studio vo vašom počítači druhýkrát overí ŠPZ aj auto. Spracovanie trvá dlhšie."><input type="checkbox" id="aiMode"><i></i>Kontrola cez AI</label>
+    <details class="menu" id="addMenu">
+      <summary class="button"><svg><use href="#i-plus"/></svg>Pridať fotky</summary>
+      <div>
+        <button id="addFiles"><svg><use href="#i-photos"/></svg><span>Vybrať fotky<small>Alebo ich potiahnite do okna</small></span></button>
+        <button id="addFolder"><svg><use href="#i-folder"/></svg><span>Celý priečinok<small>Vrátane podpriečinkov</small></span></button>
+        <button id="watchAdd"><svg><use href="#i-eye"/></svg><span>Sledovať priečinok<small>Nové fotky sa pridajú a rozpoznajú samy</small></span></button>
+        <button id="autoFolder"><svg><use href="#i-auto"/></svg><span>Priečinok nahrať automaticky<small>Isté fotky sa odošlú bez vašej kontroly</small></span></button>
       </div>
-      <div id="preview">
-        <div id="wash"></div>
-        <img id="photo" alt="Vybraná fotka vozidla" hidden>
-        <div id="emptyPhoto" hidden>
-          <svg viewBox="0 0 112 78"><rect x="10" y="8" width="92" height="62" rx="9"/><circle cx="33" cy="26" r="7"/><path d="m11 57 23-16 13 10 23-26 31 30"/></svg>
-          <strong>Začnite výberom fotiek</strong>
-          <p>Na automatické nahrávanie vyberte režim a priečinok. Jednotlivé fotky môžete spracovať aj bez nahrávania.</p>
-          <button id="emptyPick">Vybrať fotky</button>
+    </details>
+    <button id="uploadReady" class="primary"><svg><use href="#i-upload"/></svg><span>Nahrať pripravené</span></button>
+  </div>
+  <div class="upload-panel" data-upload-panel hidden></div>
+  <div id="tips" hidden></div>
+
+  <div id="desk" hidden>
+    <div id="viewer">
+      <div id="stageArea">
+        <div id="stage">
+          <img id="photo" alt="Fotka tak, ako sa odošle" draggable="false">
+          <div id="shade"></div>
+          <div id="cropBox" hidden><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div>
+          <div id="blurs"></div>
         </div>
-        <button id="zoomPhoto" title="Zväčšiť fotku" aria-label="Zväčšiť fotku" hidden><svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg></button>
+        <button id="prevPhoto" class="round" aria-label="Predchádzajúca fotka" title="Predchádzajúca (←)"><svg><use href="#i-left"/></svg></button>
+        <button id="nextPhoto" class="round" aria-label="Ďalšia fotka" title="Ďalšia (→)"><svg><use href="#i-right"/></svg></button>
       </div>
-      <div class="viewer-foot">
-        <div id="cropPanel" hidden><img id="crop" alt="Detail rozpoznanej ŠPZ"></div>
-        <div id="readPlate" hidden><span>Čítanie ŠPZ</span><b id="quality"></b></div>
-        <div id="matched" hidden></div>
-        <button id="library">Knižnica <span id="libraryCount"></span><svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
+      <div id="tools">
+        <span id="photoInfo"></span>
+        <span id="viewTools">
+          <button id="cropEdit"><svg><use href="#i-crop"/></svg>Orez</button>
+          <button id="cropCar" title="Priblíži záber na auto a dodrží povolený pomer strán"><svg><use href="#i-car"/></svg>Priblížiť auto</button>
+          <button id="blurEdit" title="Označte tvár alebo iné miesto, ktoré nemá byť čitateľné"><svg><use href="#i-blur"/></svg>Rozmazať</button>
+          <button id="zoomOpen" aria-label="Zväčšiť fotku" title="Zväčšiť"><svg><use href="#i-zoom"/></svg></button>
+        </span>
+        <span id="cropTools" hidden>
+          <span id="ratios" role="group" aria-label="Pomer strán"></span>
+          <button id="cropAuto">Automaticky</button>
+          <button id="cropOff">Bez orezu</button>
+          <button id="cropDone" class="primary">Hotovo</button>
+        </span>
+        <span id="blurTools" hidden>
+          <span>Potiahnutím označte miesto</span>
+          <label id="facesToggle"><input type="checkbox" id="faces"> Nájdené tváre</label>
+          <button id="blurDone" class="primary">Hotovo</button>
+        </span>
       </div>
     </div>
-    <aside class="right-stack">
-      <div class="work-card">
-        <div class="panel-top"><h2>Automatizácia</h2><button id="whereRun" aria-expanded="false" aria-controls="specs">Tento počítač</button></div>
-        <div id="specs" class="helpbox" hidden></div>
-        <div class="modes" role="group" aria-label="Režim rozpoznávania">
-          <button id="localMode" aria-pressed="true" data-mode="local">
-            <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M9 9h6v6H9z"/></svg>
-            <b>Lokálne</b><span>Bez LM Studia</span>
-          </button>
-          <button id="aiMode" aria-pressed="false" data-mode="ai">
-            <svg viewBox="0 0 24 24"><path d="M10 4c1.2 6 2 7 8 8-6 1-6.8 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8ZM19 2v6m-3-3h6m-3 11v4m-2-2h4"/></svg>
-            <b>Lokálne + AI</b><span>S LM Studiom</span>
-          </button>
+
+    <aside id="panel" aria-label="Údaje o fotke">
+      <div id="fields">
+        <div id="notice" hidden></div>
+        <div class="plate-row">
+          <label class="plate-input"><i id="band"></i><input id="f_plate" data-field="plate" aria-label="ŠPZ" placeholder="ŠPZ" autocomplete="off" spellcheck="false" maxlength="16"></label>
+          <img id="plateCrop" alt="Výrez ŠPZ z fotky" hidden>
         </div>
-        <p id="modeHelp" class="muted"></p>
-        <div class="folder-action">
-          <button id="addFolder" class="primary" aria-describedby="folderHelp">
-            <svg viewBox="0 0 24 24"><path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v11H3Zm0-9h18M12 17v-5m-2 2 2-2 2 2"/></svg>
-            <span>Vybrať priečinok a nahrať na PlatesMania</span>
-          </button>
-          <p id="folderHelp">Isté fotky sa automaticky schvália a odošlú. Ostatné zostanú na kontrolu.</p>
-          <label><input id="publishRecursive" type="checkbox" checked> Zahrnúť podpriečinky</label>
+        <div id="plateHints" class="hints"></div>
+        <div class="pair">
+          <label>Krajina ŠPZ<select id="f_plate_country" data-field="plate_country"></select></label>
+          <label>Typ značky<select id="f_plate_type" data-field="plate_type"></select></label>
+          <label id="regionField" class="wide" hidden>Štát alebo región na značke<input id="f_plate_region" data-field="plate_region" autocomplete="off"></label>
         </div>
-        <div class="run-actions">
-          <button id="process"><svg viewBox="0 0 24 24"><path d="M6 4v16l13-8Z" fill="currentColor"/></svg><span>Spracovať fotku</span></button>
-          <button id="processAll" hidden>Doplniť všetky</button>
+        <div class="pair">
+          <label>Výrobca<input id="f_make" data-field="make" list="makes" autocomplete="off"></label>
+          <label>Model<input id="f_model" data-field="model" list="models" autocomplete="off"></label>
         </div>
-        <div id="overview" role="status" hidden></div>
-      </div>
-      <div class="work-card" id="results">
-        <div class="panel-top"><h2>Údaje o vozidle</h2><span id="rowStatus"></span></div>
-        <div id="holdReason" hidden></div>
-        <div id="carFields">
-          <label>ŠPZ<input id="w_plate" data-field="plate" placeholder="Zadajte ŠPZ" autocomplete="off" spellcheck="false"></label>
-          <label>Krajina ŠPZ<select id="w_plate_country" data-field="plate_country" class="countrysel"></select></label>
-          <label>Výrobca<input id="w_make" data-field="make" list="makesList" placeholder="Doplňte výrobcu"></label>
-          <label>Model<input id="w_model" data-field="model" placeholder="Doplňte model"></label>
+        <div id="carHints" class="hints"></div>
+        <div class="pair">
+          <label>Miesto<input id="f_place" data-field="place" autocomplete="off" placeholder="Mesto alebo obec"></label>
+          <label><span>Odfotené <small id="dateSource"></small></span><input id="f_taken_at" data-field="taken_at" type="datetime-local"></label>
         </div>
-        <div id="suggestions" hidden></div>
-        <details id="moreData">
-          <summary>Dátum, miesto a popis</summary>
-          <label>Dátum fotenia <span id="dateSource"></span><input id="w_taken_at" data-field="taken_at" type="datetime-local" step="1"></label>
-          <label>Miesto<input id="w_place" data-field="place" placeholder="Mesto alebo obec"></label>
-          <label>Popis pre export<textarea id="w_description" data-field="description" rows="2" placeholder="Automaticky podľa šablóny"></textarea></label>
+        <div id="placeHints" class="hints"></div>
+        <label>Popis na PlatesMania<textarea id="f_description" data-field="description" rows="2" placeholder="Vlastný text, môže zostať prázdny"></textarea></label>
+        <div id="siteText" class="hints"></div>
+        <details id="more">
+          <summary>Generácia a štítky <small id="moreInfo"></small></summary>
+          <div class="stack">
+          <label>Generácia<input id="f_generation" data-field="generation" list="generations" autocomplete="off" placeholder="Vyberiete ju aj vo formulári"></label>
+          <div class="label">Štítky</div>
+          <div id="tags"></div>
+          <div id="fileInfo"></div>
+          </div>
         </details>
-        <div id="nextHint"></div>
-        <div class="finish-actions">
-          <button id="savePhoto" disabled>Uložiť zmeny</button>
-          <button id="preparePhoto">Schváliť a zaradiť</button>
-        </div>
+        <ul id="checks" aria-label="Kontrola pred odoslaním"></ul>
+      </div>
+      <button id="problem" hidden></button>
+      <div id="actions">
+        <button id="skipPhoto" title="Fotka sa nenahrá a zostane v knižnici">Vyradiť</button>
+        <button id="uploadOne" title="Schváli fotku a hneď otvorí vyplnený formulár">Nahrať hneď</button>
+        <button id="approve" class="primary" title="Ctrl + Enter">Schváliť</button>
       </div>
     </aside>
   </div>
-</section>
-<!-- ================= IMPORT ================= -->
-<section id="tab-import" class="tab">
-  <h1>Import a samostatné kroky</h1>
-  <div class="card">
-    <h2>Načítať fotky</h2>
-    <p class="muted">Originály sa nikdy nemenia ani nemažú. Načítanie 15 000 fotiek trvá niekoľko minút; dá sa kedykoľvek prerušiť a znova spustiť – pokračuje sa od miesta, kde sa skončilo.</p>
-    <div class="row">
-      <input id="folder" placeholder="C:\Fotky\SPZ" class="grow">
-      <button id="pick">Vybrať…</button>
-      <label><input type="checkbox" id="recursive" checked> vrátane podpriečinkov</label>
-      <button id="scan" class="primary">Načítať</button>
-    </div>
-  </div>
-  <div class="card">
-    <h2>Rozpoznať ŠPZ a krajinu</h2>
-    <p class="muted">Tu môžete samostatne spustiť čítanie ŠPZ alebo kontrolu cez LM Studio. Automatické rozpoznávanie auta aj bez LM Studia nájdete v Pracovni.</p>
-    <div class="row">
-      <button id="analyzeNew" class="primary">Rozpoznať nové fotky</button>
-      <button id="analyzeAll">Znova rozpoznať neschválené</button>
-      <button id="analyzeLm">Doplniť výrobcu/model cez LM Studio</button>
-      <label><input type="checkbox" id="useLm"> použiť LM Studio</label>
-    </div>
-  </div>
-  <div class="card">
-    <h2>Duplicity</h2>
-    <p class="muted">Nájde presné kópie, veľmi podobné zábery a rovnaké ŠPZ. Iba ich označí – nič sa nemaže.</p>
-    <button id="dups" class="primary">Hľadať duplicity</button>
-  </div>
-  <div class="card">
-    <h2>Prehľad</h2>
-    <div id="stats" class="stats"></div>
-  </div>
+
+  <div id="strip" aria-label="Fotky v poradí" hidden></div>
+  <div id="blank" hidden></div>
 </section>
 
-<!-- ================= REVIEW ================= -->
-<section id="tab-review" class="tab">
-  <h1>Knižnica fotiek</h1>
-  <div class="toolbar">
-    <select id="view" aria-label="Zobraziť fotky">
-      <option value="all">Všetky</option>
-      <option value="held">Na kontrolu po automatickom nahrávaní</option>
-      <option value="pending">Čakajú na schválenie</option>
-      <option value="review">⚠ Neisté rozpoznanie</option>
-      <option value="ok">✓ Schválené</option>
-      <option value="skip">✗ Preskočené</option>
-      <option value="noplate">Bez ŠPZ</option>
-      <option value="nomake">Bez výrobcu</option>
-      <option value="dups">Duplicity</option>
-      <option value="nogps">Bez GPS</option>
-      <option value="noplace">Bez miesta</option>
-      <option value="nodate">Bez EXIF dátumu</option>
-      <option value="queued">Vo fronte</option>
-      <option value="uploaded">Nahrané</option>
-      <option value="failed">Chyby nahrávania</option>
-      <option value="errors">Chyby spracovania</option>
+<!-- ================= KNIŽNICA ================= -->
+<section id="kniznica" class="page" hidden>
+  <div class="bar">
+    <input id="libSearch" type="search" placeholder="ŠPZ, auto, miesto alebo súbor" aria-label="Hľadať v knižnici">
+    <select id="libView" aria-label="Zobraziť">
+      <optgroup label="Stav">
+        <option value="all">Všetky fotky</option>
+        <option value="todo">Na kontrolu</option>
+        <option value="ready">Pripravené na nahratie</option>
+        <option value="attention">Treba vyriešiť</option>
+        <option value="uploaded">Nahrané</option>
+        <option value="skip">Vyradené</option>
+      </optgroup>
+      <optgroup label="Čo chýba">
+        <option value="new">Nerozpoznané</option>
+        <option value="review">Neistá ŠPZ alebo krajina</option>
+        <option value="noplate">Bez ŠPZ</option>
+        <option value="nomake">Bez výrobcu</option>
+        <option value="noplace">Bez miesta</option>
+        <option value="nodate">Bez dátumu z fotoaparátu</option>
+        <option value="dups">Duplicity a rovnaké ŠPZ</option>
+        <option value="held">Zadržané pri automatickom nahrávaní</option>
+        <option value="errors">Chyba spracovania</option>
+      </optgroup>
     </select>
-    <input id="search" placeholder="Hľadať ŠPZ, miesto, súbor, priečinok…" class="grow">
-    <select id="sort">
-      <option value="id">Poradie</option>
-      <option value="date">Dátum</option>
-      <option value="plate">ŠPZ</option>
-      <option value="conf">Najmenšia istota</option>
+    <select id="libSort" aria-label="Zoradiť">
+      <option value="new">Najnovšie pridané</option>
+      <option value="id">Najstaršie pridané</option>
+      <option value="date">Podľa dátumu fotenia</option>
+      <option value="plate">Podľa ŠPZ</option>
+      <option value="conf">Najneistejšie čítanie</option>
     </select>
-    <span id="count" class="muted" aria-live="polite"></span>
-    <button id="prev" aria-label="Predchádzajúca strana">◀</button><span id="pageinfo"></span><button id="next" aria-label="Ďalšia strana">▶</button>
-    <button id="approveConf" title="Schváli všetky s vysokou istotou rozpoznania">✓ Schváliť isté</button>
+    <span id="libCount" role="status"></span>
+    <button id="approveSure" title="Schváli fotky, pri ktorých kontrola nič nenašla">Schváliť isté</button>
   </div>
-
-  <details class="card bulk" id="bulk">
-    <summary>✏️ Hromadná úprava (lokalita, dátum, krajina…) – <span id="selcount">0 vybraných</span></summary>
-    <div class="row">
-      <label>Použiť na: <select id="bulkScope"><option value="sel">vybrané fotky</option><option value="filter">všetky v aktuálnom filtri</option></select></label>
-      <button id="selAll" class="small">Vybrať všetky na stránke</button>
-      <button id="selNone" class="small">Zrušiť výber</button>
-    </div>
-    <div class="grid4">
-      <label>Miesto <input id="b_place" placeholder="napr. Bratislava"></label>
-      <label>Región <input id="b_region"></label>
-      <label>Krajina miesta <select id="b_loc_country" class="countrysel"></select></label>
-      <label>Krajina ŠPZ <select id="b_plate_country" class="countrysel"></select></label>
-      <label>Šírka (lat) <input id="b_lat" type="number" min="-90" max="90" step="any"></label>
-      <label>Dĺžka (lon) <input id="b_lon" type="number" min="-180" max="180" step="any"></label>
-      <label>Dátum a čas <input id="b_taken_at" type="datetime-local" step="1"></label>
-      <label>Výrobca <input id="b_make" list="makesList"></label>
-    </div>
-    <div class="row">
-      <button id="bulkSave" class="primary">Uložiť vyplnené polia</button>
-      <button id="bulkOk">✓ Schváliť</button>
-      <button id="bulkSkip">✗ Preskočiť</button>
-      <button id="bulkPending">↺ Vrátiť na kontrolu</button>
-      <button id="bulkQueue">➜ Zaradiť vybrané schválené fotky do fronty</button>
-      <button id="bulkReanalyze">🔍 Znova rozpoznať</button>
-    </div>
-  </details>
-
-  <div id="grid" class="grid"></div>
-  <div class="row center"><button id="prev2">◀ Predchádzajúca</button><button id="next2">Ďalšia ▶</button></div>
-  <p class="muted small">Zmeny sa ukladajú po opustení poľa. <kbd>Ctrl</kbd>+<kbd>Enter</kbd> uloží úpravu, schváli fotku a prejde na ďalšiu.</p>
-</section>
-
-<!-- ================= EXPORT ================= -->
-<section id="tab-export" class="tab">
-  <div class="card">
-    <h2>Premenované kópie a popisy</h2>
-    <p class="muted">Vytvorí kópie v cieľovom priečinku s názvom podľa šablóny, popis zapíše do EXIF kópie a do .txt, a všetko zhrnie do export.csv. Fotky väčšie ako limit (PlatesMania: 6 MB) alebo HEIC/PNG sa skonvertujú na JPG.</p>
-    <div class="grid2">
-      <label>Cieľový priečinok <input id="e_output_dir" placeholder="(prázdne = data\export)"></label>
-      <label>Podpriečinky <input id="e_subfolder_pattern" placeholder="napr. {country} alebo {date_ym}"></label>
-      <label>Šablóna názvu <input id="e_filename_pattern"></label>
-      <label>Šablóna popisu <input id="e_description_template"></label>
-    </div>
-    <p class="muted small">Premenné: {plate} {country} {country_name} {country_name_sk} {make} {model} {date} {date_dmy} {date_ym} {time_compact} {place} {region} {id}</p>
-    <div class="row">
-      <label><input type="checkbox" id="e_only_ok"> iba schválené</label>
-      <label><input type="checkbox" id="e_dups"> vrátane duplicít</label>
-      <label><input type="checkbox" id="e_overwrite"> prepísať už exportované</label>
-      <button id="saveExportCfg">Uložiť šablóny</button>
-      <button id="doExport" class="primary">Exportovať</button>
-    </div>
+  <div id="grid"></div>
+  <div id="pager" hidden><button id="libPrev"><svg><use href="#i-left"/></svg>Späť</button><label>Strana <input id="libPage" type="number" min="1" aria-label="Strana"> <span id="libPages"></span></label><button id="libNext">Ďalej<svg><use href="#i-right"/></svg></button></div>
+  <div id="selection" hidden>
+    <b id="selCount"></b>
+    <button id="selAll"></button>
+    <span class="grow"></span>
+    <button id="selEdit">Upraviť údaje</button>
+    <button id="selRead">Znova rozpoznať</button>
+    <button id="selBack">Vrátiť na kontrolu</button>
+    <button id="selSkip">Vyradiť</button>
+    <button id="selRemove">Odobrať z knižnice</button>
+    <button id="selApprove" class="primary">Schváliť</button>
+    <button id="selNone" class="icon" aria-label="Zrušiť výber" title="Zrušiť výber"><svg><use href="#i-close"/></svg></button>
   </div>
 </section>
 
-<!-- ================= UPLOAD ================= -->
-<section id="tab-upload" class="tab">
-  <h1>Nahrávanie na PlatesMania</h1>
-  <div class="card state" id="upState" role="status"></div>
-
-  <div class="cols">
+<!-- ================= NAHRÁVANIE ================= -->
+<section id="nahravanie" class="page" hidden>
+  <div class="bar">
+    <h1>Nahrávanie</h1>
+    <span class="grow"></span>
+    <button id="upLogin">Prihlásiť sa na PlatesMania</button>
+    <button id="upClose">Zatvoriť prehliadač</button>
+    <button id="upStart" class="primary"><svg><use href="#i-upload"/></svg><span>Nahrať pripravené</span></button>
+  </div>
+  <div class="upload-panel" data-upload-panel hidden></div>
+  <div class="columns">
     <div>
       <div class="card">
-        <h2>1 · Prihlásenie</h2>
-        <p class="muted">Prihláste sa v samostatnom okne PlatesMania. Ak ste už prihlásení, pokračujte k formuláru. Overenie CAPTCHA dokončite ručne.</p>
-        <button id="upLogin" class="primary">Otvoriť prehliadač a prihlásiť sa</button>
-        <button id="upClose" class="small">Zatvoriť prehliadač</button>
-      </div>
-      <div class="card">
-        <h2>2 · Formulár</h2>
-        <p class="muted">Preskúmanie otvorí prázdny formulár bez fotky. Pri vypĺňaní sa galéria vyberie podľa krajiny ŠPZ.</p>
-        <div class="row"><label>Galéria na preskúmanie <select id="inspectCountry"></select></label>
-          <button id="upInspect">Preskúmať formulár</button></div>
-        <div class="row"><label>Číslo fotky <input id="testId" type="number" min="1" step="1" placeholder="Automaticky"></label>
-          <button id="upTest">Skúšobné vyplnenie</button></div>
-        <p class="muted small">Skúška pripojí fotku na stránke PlatesMania bez kliknutia na Odoslať. Prednosť má prvá fotka z poradia, potom schválená alebo rozpoznaná fotka. Číslo nájdete na karte v knižnici.</p>
-      </div>
-      <div class="card">
-        <h2>3 · Rýchlosť a režim</h2>
-        <div class="grid2">
-          <label>Min. odstup medzi fotkami (s) <input id="u_min_interval_s" type="number" min="5"></label>
-          <label>Max. za hodinu <input id="u_max_per_hour" type="number" min="0"></label>
-          <label>Max. za deň <input id="u_max_per_day" type="number" min="0"></label>
-          <label>Prehliadač <select id="u_browser_channel"><option value="">Chromium (vstavaný)</option><option value="chrome">Google Chrome</option><option value="msedge">Microsoft Edge</option></select></label>
+        <h2>Kto klikne na Upload</h2>
+        <label class="choice"><input type="radio" name="mode" value="manual"><span><b>Ja</b><small>Nástroj formulár vyplní a počká. Údaje skontrolujete a odošlete vy.</small></span></label>
+        <label class="choice"><input type="radio" name="mode" value="auto"><span><b>Nástroj automaticky</b><small>Odošle fotky, pri ktorých sa dalo vyplniť všetko. Pri ostatných počká na vás.</small></span></label>
+        <div id="autoRisk" class="note warn" hidden></div>
+        <div id="limits" class="pair">
+          <label>Odstup medzi fotkami (s)<input id="u_min_interval_s" type="number" min="5" step="1"></label>
+          <label>Najviac za hodinu<input id="u_max_per_hour" type="number" min="0" step="1"></label>
+          <label>Najviac za deň<input id="u_max_per_day" type="number" min="0" step="1"></label>
+          <small>Nula znamená bez limitu. Tempo môžete meniť aj počas nahrávania.</small>
         </div>
-        <label class="block"><input type="checkbox" id="u_auto_submit"> <b>Automaticky odosielať</b> (inak nástroj vyplní formulár a čaká, kým kliknete Odoslať)</label>
-        <label class="block"><input type="checkbox" id="u_skip_duplicates"> nezaraďovať duplicity do fronty</label>
-        <button id="saveUpCfg">Uložiť</button>
+        <p id="limitInfo" class="muted"></p>
+      </div>
+      <div class="card">
+        <h2>Automatické nahratie priečinka</h2>
+        <p class="muted">Rozpozná celý priečinok a odošle iba fotky, pri ktorých sú isté ŠPZ, krajina aj auto. Ostatné nechá na kontrolu.</p>
+        <label class="check"><input id="autoRecursive" type="checkbox" checked> Vrátane podpriečinkov</label>
+        <button id="autoFolder2"><svg><use href="#i-auto"/></svg>Vybrať priečinok</button>
+      </div>
+      <div class="card">
+        <h2>Prehliadač a skúška</h2>
+        <label>Prehliadač na nahrávanie<select id="u_browser_channel"><option value="">Chromium (súčasť aplikácie)</option><option value="chrome">Google Chrome</option><option value="msedge">Microsoft Edge</option></select></label>
+        <label class="check"><input id="u_skip_duplicates" type="checkbox"> Nenahrávať duplicity</label>
+        <p class="muted">Skúška otvorí formulár, pripojí fotku a vyplní polia. Na Upload neklikne.</p>
+        <div class="row"><input id="testId" type="number" min="1" step="1" placeholder="Číslo fotky" aria-label="Číslo fotky"><button id="upTest">Skúšobne vyplniť</button></div>
       </div>
     </div>
     <div>
       <div class="card">
-        <h2>4 · Fronta a spustenie</h2>
-        <div id="queueStats" class="stats"></div>
-        <div class="row next-step"><span id="queueGuide"></span><button id="goReview" class="small">Prejsť na kontrolu</button></div>
-        <div class="row">
-          <button id="qApproved">➜ Zaradiť všetky schválené</button>
-          <button id="qFailed">↺ Znova zaradiť chybné</button>
-          <button id="qClear" class="small">Vyprázdniť frontu</button>
-        </div>
-        <div class="row big">
-          <button id="upStart" class="primary">▶ Štart</button>
-          <button id="upPause">⏸ Pauza</button>
-          <button id="upResume">⏯ Pokračovať</button>
-          <button id="upStop" class="danger">⏹ Stop</button>
-          <button id="upSkip">⏭ Preskočiť aktuálnu</button>
-        </div>
+        <h2>Treba vyriešiť</h2>
+        <div id="problems"></div>
       </div>
       <div class="card">
-        <h2>Záznam</h2>
-        <pre id="upLog" class="log"></pre>
+        <h2>Posledné nahrávania</h2>
+        <div id="history"></div>
       </div>
-      <div class="card" id="checkCard">
-        <h2>Na overenie / chyby</h2>
-        <div id="checkList"></div>
-      </div>
+      <details class="card">
+        <summary>Podrobný záznam</summary>
+        <div class="stack"><pre id="log"></pre></div>
+      </details>
     </div>
   </div>
-
   <details class="card" id="mapping">
-    <summary>Pokročilé mapovanie polí</summary>
-    <p>Predvolené mapovanie rozdelí bežné slovenské a české ŠPZ aj slovenské značky na želanie. Ak tvar ŠPZ nerozpozná, vyžiada si ručnú kontrolu.</p>
-    <p class="muted">Každý riadok = jedno pole formulára PlatesMania. Selektor je CSS selektor (napr. <code>#plate</code> alebo <code>select[name="country"]</code>). Hodnota je šablóna; pri zozname môžete dať viac alternatív oddelených „|“. Typy: file, text, type (písanie po znakoch), select, checkbox, click, wait, wait_for.</p>
-    <div class="table-wrap"><table class="map" id="mapTable"><thead><tr><th>Pole</th><th>Typ</th><th>Selektor</th><th>Hodnota</th><th>Povinné</th><th>Zap.</th><th></th></tr></thead><tbody></tbody></table></div>
-    <div class="row">
-      <button id="mapAdd" class="small">+ Pridať riadok</button>
-      <label>Tlačidlo odoslania <input id="u_submit_selector" class="grow"></label>
+    <summary>Vlastné polia formulára (pokročilé)</summary>
+    <div class="stack">
+    <p class="muted">Formulár PlatesMania nástroj vypĺňa sám podľa aktuálnych polí na stránke. Tu môžete pridať ďalšie pole alebo nastaviť iný web. Selektor je CSS selektor, hodnota je šablóna, napríklad <code>{make} {model}</code>. Pri zozname oddeľte možnosti znakom |.</p>
+    <div class="scroll"><table id="mapTable"><thead><tr><th>Pole</th><th>Typ</th><th>Selektor</th><th>Hodnota</th><th>Povinné</th><th>Zapnuté</th><th></th></tr></thead><tbody></tbody></table></div>
+    <button id="mapAdd" class="small">Pridať pole</button>
+    <div class="pair">
+      <label>Tlačidlo odoslania<input id="u_submit_selector"></label>
+      <label>Hlásenie chyby na webe<input id="u_error_selector"></label>
+      <label>Znak úspechu na stránke<input id="u_success_selector" placeholder="Rozpozná sa samo"></label>
+      <label>Adresa po úspechu (regulárny výraz)<input id="u_success_url_regex" placeholder="Rozpozná sa samo"></label>
+      <label>Cesta k formuláru<input id="u_add_path"></label>
     </div>
-    <div class="grid2">
-      <label>Selektor úspechu (voliteľné) <input id="u_success_selector" placeholder="napr. .alert-success"></label>
-      <label>URL úspechu – regex (voliteľné) <input id="u_success_url_regex" placeholder="napr. /nomer\d+"></label>
-      <label>Selektor chyby <input id="u_error_selector"></label>
-      <label>Cesta formulára <input id="u_add_path"></label>
+    <div class="row"><button id="mapSave" class="primary">Uložiť polia</button><span class="grow"></span>
+      <label>Krajina <select id="inspectCountry"></select></label><button id="upInspect">Preskúmať formulár</button></div>
+    <div id="formDump" class="scroll"></div>
     </div>
-    <button id="mapSave" class="primary">Uložiť mapovanie</button>
-    <h3>Nájdené prvky formulára</h3>
-    <div id="formDump" class="muted">Zatiaľ nepreskúmané – kliknite „Preskúmať formulár“.</div>
   </details>
 </section>
 
-<!-- ================= SETTINGS ================= -->
-<section id="tab-settings" class="tab">
-  <h1>Nastavenia</h1>
-  <div class="card">
-    <h2>LM Studio</h2>
-    <p class="muted">Režim Lokálne + AI v Pracovni sa pokúsi spustiť dostupný obrazový model automaticky. Vlastný model môžete vybrať po otestovaní spojenia.</p>
-    <div class="grid2">
-      <label><input type="checkbox" id="s_lm_enabled"> Predvoliť LM Studio v časti Import</label>
-      <label>URL <input id="s_lm_url"></label>
-      <label>Model <select id="s_lm_model"><option value="">(aktuálne načítaný)</option></select></label>
-      <label><button id="lmCheck">Otestovať spojenie</button> <span id="lmResult"></span></label>
+<!-- ================= NÁSTROJE ================= -->
+<section id="nastroje" class="page" hidden>
+  <div class="bar"><h1>Nástroje</h1></div>
+  <div class="columns">
+    <div>
+      <div class="card">
+        <h2>Export premenovaných kópií</h2>
+        <p class="muted">Vytvorí kópie pomenované podľa ŠPZ, popis zapíše do fotky aj vedľa nej a všetko zhrnie do export.csv pre ďalší web. Ďalšia fotka rovnakej ŠPZ dostane číslo, napríklad KK418BH-2.</p>
+        <label>Cieľový priečinok<input id="e_output_dir" placeholder="data\export v priečinku aplikácie"></label>
+        <label>Podpriečinky<input id="e_subfolder_pattern" placeholder="Žiadne, prípadne {country} alebo {date_ym}"></label>
+        <label>Názov súboru<input id="e_filename_pattern"></label>
+        <label>Popis<input id="e_description_template"></label>
+        <p class="muted">Dostupné údaje: {plate} {country} {country_name} {country_name_sk} {make} {model} {date} {date_dmy} {date_ym} {time_compact} {place} {region} {id}</p>
+        <label class="check"><input type="checkbox" id="e_only_ok"> Iba schválené a nahrané</label>
+        <label class="check"><input type="checkbox" id="e_dups"> Aj duplicity</label>
+        <label class="check"><input type="checkbox" id="e_overwrite"> Prepísať kópie z predošlého exportu</label>
+        <button id="doExport" class="primary">Exportovať</button>
+      </div>
+    </div>
+    <div>
+      <div class="card">
+        <h2>Názvy pôvodných súborov</h2>
+        <p class="muted">Premenuje súbory schválených fotiek priamo v ich priečinku, napríklad DSC_1234.JPG na KK418BH.JPG. Obsah sa nemení a pôvodné názvy sa dajú vrátiť.</p>
+        <label class="check"><input type="checkbox" data-cfg="automation.rename_files"> Premenovať hneď po schválení</label>
+        <div class="row"><button id="renameFiles">Premenovať schválené</button><button id="renameBack"></button></div>
+      </div>
+      <div class="card">
+        <h2>Znova rozpoznať fotky</h2>
+        <p class="muted">Údaje, ktoré ste zadali alebo schválili, sa neprepíšu.</p>
+        <div class="row"><button id="readNew"></button><button id="readMissing">Doplniť chýbajúce údaje</button><button id="readAll">Všetky neschválené</button></div>
+      </div>
+      <div class="card">
+        <h2>Duplicity</h2>
+        <p class="muted">Označí presné kópie, veľmi podobné zábery a fotky s rovnakou ŠPZ. Nič nemaže.</p>
+        <button id="findDups">Hľadať duplicity</button>
+      </div>
+      <div class="card">
+        <h2>Prehľad knižnice</h2>
+        <dl id="stats"></dl>
+      </div>
     </div>
   </div>
-  <div class="card">
-    <h2>Rozpoznávanie</h2>
-    <div class="grid2">
-      <label><input type="checkbox" id="s_gpu"> Použiť grafickú kartu aj pri samostatnom rozpoznávaní v časti Import</label>
-      <label><input type="checkbox" id="s_tiles"> Hľadať malé/vzdialené ŠPZ po častiach (pomalšie)</label>
-      <label>Hranica istoty ŠPZ pre kontrolu (0–1) <input id="s_min_plate_conf" type="number" step="0.05" min="0" max="1"></label>
-      <label>Hranica istoty krajiny (0–1) <input id="s_min_country_conf" type="number" step="0.05" min="0" max="1"></label>
-      <label>Citlivosť podobných duplicít (0 = vypnuté, 6 = odporúčané) <input id="s_phash" type="number" min="0" max="20"></label>
-      <label>Max. veľkosť nahrávanej fotky (MB) <input id="s_max_mb" type="number" step="any" min="0.01" required></label>
+</section>
+
+<!-- ================= NASTAVENIA ================= -->
+<section id="nastavenia" class="page" hidden>
+  <div class="bar"><h1>Nastavenia</h1><span id="saved" role="status"></span></div>
+  <div class="columns">
+    <div>
+      <div class="card">
+        <h2>Automatizácia</h2>
+        <label class="check"><input type="checkbox" data-cfg="automation.auto_approve"><span>Schváliť nové fotky, pri ktorých niet čo overovať<small>ŠPZ, krajina, auto aj pravidlá webu sú s istotou v poriadku. Ostatné počkajú na kontrolu.</small></span></label>
+        <div class="label">Sledovaný priečinok</div>
+        <div class="row"><output id="watchFolder"></output><button id="watchPick">Vybrať</button><button id="watchOff">Vypnúť</button></div>
+        <label class="check"><input type="checkbox" data-cfg="automation.watch_recursive"> Vrátane podpriečinkov</label>
+        <p class="muted">Nové fotky z neho sa pridajú a rozpoznajú, kým aplikácia beží. Nič sa samo neodošle.</p>
+      </div>
+      <div class="card">
+        <h2>Fotky</h2>
+        <label>Kde najčastejšie fotíte<select data-cfg="home_country"></select></label>
+        <label class="check"><input type="checkbox" data-cfg="photo.auto_crop"> Orezať na pomer strán, ktorý web prijíma</label>
+        <label class="check"><input type="checkbox" data-cfg="photo.blur_faces"> Rozmazať tváre nájdené na fotke</label>
+        <label class="check"><input type="checkbox" data-cfg="photo.embed_details"> Zapísať do kópie miesto a dátum, ktoré zadáte ručne</label>
+        <label class="check"><input type="checkbox" data-cfg="upload.place_in_description"><span>Doplniť miesto do popisu na webe<small>PlatesMania ho tam vyžaduje (bod 14.1).</small></span></label>
+        <div class="pair">
+          <label>Najväčšia veľkosť fotky (MB)<input type="number" min="0.5" step="0.5" data-cfg="max_upload_mb"></label>
+          <label>Kvalita upravenej kópie (%)<input type="number" min="60" max="100" step="1" data-cfg="jpeg_quality"></label>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Rozpoznávanie</h2>
+        <p id="hardware" class="muted"></p>
+        <label class="check"><input type="checkbox" data-cfg="recognition.use_gpu"> Použiť grafickú kartu, ak sa dá</label>
+        <label class="check"><input type="checkbox" data-cfg="recognition.tile_fallback"> Hľadať aj malé a vzdialené ŠPZ (pomalšie)</label>
+        <div class="pair">
+          <label>Overiť ŠPZ s istotou pod<input type="number" min="0" max="1" step="0.05" data-cfg="recognition.min_plate_conf"></label>
+          <label>Overiť krajinu s istotou pod<input type="number" min="0" max="1" step="0.05" data-cfg="recognition.min_country_conf"></label>
+          <label>Podobnosť duplicít (0 vypne)<input type="number" min="0" max="20" step="1" data-cfg="duplicates.phash_threshold"></label>
+        </div>
+      </div>
     </div>
-    <button id="saveSettings" class="primary">Uložiť</button>
-  </div>
-  <details class="card">
-    <summary>Pokročilé – celá konfigurácia (JSON)</summary>
-    <textarea id="rawConfig" rows="24"></textarea>
-    <button id="saveRaw">Uložiť JSON</button>
-  </details>
-  <div class="card">
-    <h2>Miestny server</h2>
-    <p class="muted">Po zatvorení karty aplikácia naďalej beží. Po vypnutí ju opäť spustíte cez start.bat.</p>
-    <button id="shutdown" class="danger">Ukončiť aplikáciu</button>
+    <div>
+      <div class="card">
+        <h2>AI cez LM Studio</h2>
+        <p class="muted">Obrazový model beží vo vašom počítači a fotky ho neopustia. Zapína sa prepínačom v Pracovni.</p>
+        <label>Adresa<input data-cfg="lmstudio.url"></label>
+        <label>Model<select id="lmModel" data-cfg="lmstudio.model"><option value="">Vybrať automaticky</option></select></label>
+        <div class="row"><button id="lmCheck">Otestovať spojenie</button><span id="lmResult" role="status"></span></div>
+      </div>
+      <div class="card">
+        <h2>Čo sa nástroj naučil</h2>
+        <p class="muted">Z fotiek, ktoré odošlete alebo potvrdíte, si zapamätá voľby vo formulári a podobu stránky po nahratí. Zlú voľbu tu môžete zmazať.</p>
+        <div id="learned"></div>
+      </div>
+      <div class="card">
+        <h2>Aplikácia</h2>
+        <p class="muted">Po zatvorení karty beží ďalej na pozadí. Znova ju otvoríte ikonou PlatesMania Tool.</p>
+        <div class="row"><button id="shutdown" class="danger">Ukončiť aplikáciu</button><span id="version" class="muted"></span></div>
+      </div>
+      <details class="card">
+        <summary>Všetky nastavenia ako text</summary>
+        <div class="stack"><textarea id="rawConfig" rows="22" spellcheck="false" aria-label="Nastavenia vo formáte JSON"></textarea>
+        <button id="saveRaw">Uložiť</button></div>
+      </details>
+    </div>
   </div>
 </section>
 </main>
 
-<div id="modal" class="modal hidden"><img id="modalImg"><div id="modalInfo"></div></div>
-<datalist id="makesList"></datalist>
-<div id="toast" role="status"></div>
-<script src="/static/studio.js"></script>
-<script src="/static/app.js"></script>
+<datalist id="makes"></datalist><datalist id="models"></datalist><datalist id="generations"></datalist>
+<dialog id="zoom" aria-label="Zväčšená fotka"><img alt="" draggable="false"><button class="round" aria-label="Zatvoriť"><svg><use href="#i-close"/></svg></button><span></span></dialog>
+<div id="drop" hidden><div><svg><use href="#i-photos"/></svg><b>Pustite fotky</b><span>Hneď sa rozpoznajú</span></div></div>
+<div id="toasts" aria-live="polite"></div>
+<script type="module" src="/ui/app.js"></script>
 </body>
 </html>

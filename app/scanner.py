@@ -11,6 +11,7 @@ import imagehash
 from PIL import Image, ImageOps
 
 from . import db
+from .config import cfg
 
 try:
     import pillow_heif
@@ -79,7 +80,11 @@ def read_meta(path: str) -> dict:
     with Image.open(path) as im:
         w, hgt = im.size
         exif = im.getexif()
+        if exif.get(0x0112) in (5, 6, 7, 8):
+            w, hgt = hgt, w  # Rozmer po otočení podľa EXIF, rovnako ako ho uvidí používateľ.
         taken, lat, lon = parse_exif(exif)
+        maker, model = (str(exif.get(tag) or "").replace("\x00", "").replace("|", " ").strip()[:60]
+                        for tag in (0x010F, 0x0110))
         try:
             im.draft("RGB", (512, 512))
         except Exception:  # noqa: BLE001
@@ -93,16 +98,26 @@ def read_meta(path: str) -> dict:
     return {
         "file_size": st.st_size, "mtime": st.st_mtime, "sha256": h.hexdigest(), "phash": ph,
         "width": w, "height": hgt, "taken_at": taken, "date_src": date_src, "lat": lat, "lon": lon,
+        "gps_src": "exif" if lat is not None else None, "camera": f"{maker}|{model}" if maker or model else None,
     }
+
+
+def internal() -> set[Path]:
+    """Priečinky, do ktorých si aplikácia ukladá vlastné súbory. Ich obrázky nie sú fotky používateľa."""
+    return {(cfg.data_dir / name).resolve() for name in
+            ("thumbs", "upload_tmp", "models", "browser-profile", "export", "inbox")}
 
 
 def list_images(folder: str, recursive: bool = True) -> list[str]:
     root = Path(folder).resolve()
     if not root.is_dir():
         raise ValueError(f"Priečinok neexistuje: {folder}")
-    out = []
+    out, own = [], internal()
+    if any(root.is_relative_to(d) for d in own):
+        return []
     if recursive:
-        for dp, _dn, fn in os.walk(root):
+        for dp, dirs, fn in os.walk(root):
+            dirs[:] = [d for d in dirs if Path(dp) / d not in own]
             for n in fn:
                 if Path(n).suffix.lower() in EXTS:
                     out.append(str(Path(dp) / n))
@@ -138,6 +153,7 @@ def scan(job, folder: str, recursive: bool = True, *, files: list[str] | None = 
 
     workers = max(2, min(8, (os.cpu_count() or 4)))
     failed = 0
+    moved: dict[int, int] = {}
     batch = workers * 2
     with ThreadPoolExecutor(max_workers=workers) as ex:
         # Pri zrušení dokonči len malú dávku, nie celé tisíce čakajúcich fotiek.
@@ -146,7 +162,9 @@ def scan(job, folder: str, recursive: bool = True, *, files: list[str] | None = 
             results = list(ex.map(work, todo[start:start + batch]))
             with c:
                 for pid, meta, err in results:
-                    if meta:
+                    if meta and (old := _moved(pid, meta["sha256"])):
+                        moved[pid] = old
+                    elif meta:
                         db.update(pid, commit=False, stage="scanned", error=None, **meta)
                     else:
                         failed += 1
@@ -154,7 +172,20 @@ def scan(job, folder: str, recursive: bool = True, *, files: list[str] | None = 
             job.step(len(results), f"Spracované {job.done + len(results)}/{job.total}")
     geocode_missing(job)
     job.message = f"Hotovo – {len(paths)} fotiek v priečinku, načítané: {len(todo) - failed}, chyby: {failed}."
-    return [r["id"] for r in matches]
+    return list(dict.fromkeys(moved.get(r["id"], r["id"]) for r in matches))
+
+
+def _moved(pid: int, sha256: str) -> int | None:
+    """Presunutý súbor priradí k pôvodnej fotke, aby sa nestratili údaje ani stav nahratia."""
+    new = db.get(pid)
+    for old in db.q("SELECT id, src_path FROM photos WHERE sha256=? AND id<>? ORDER BY id", (sha256, pid)):
+        if not Path(old["src_path"]).exists():
+            c = db.conn()
+            c.execute("DELETE FROM photos WHERE id=?", (pid,))
+            c.execute("UPDATE photos SET src_path=?, mtime=?, updated_at=? WHERE id=?",
+                      (new["src_path"], os.stat(new["src_path"]).st_mtime, db.now(), old["id"]))
+            return old["id"]
+    return None
 
 
 def geocode_missing(job=None) -> int:

@@ -6,6 +6,7 @@ Všetky fotky sú syntetické. Obe služby používajú náhodný port na 127.0.
 import hashlib
 import json
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -18,12 +19,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-import numpy as np
 import requests
 import uvicorn
-from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# Cesta ku konfigurácii sa číta pri importe, skutočné nastavenia používateľa test nesmie ani otvoriť.
+os.environ["PLATESMANIA_CONFIG"] = str(Path(tempfile.mkdtemp(prefix="plates-batch-")) / "config.json")
+from helpers import picture
 
 PICKER = """<select id="mySelect" name="country">
     <option value="si">Slovenia</option><option value="sk">Slovakia</option></select>
@@ -67,12 +69,12 @@ class Gallery(BaseHTTPRequestHandler):
 def plate(pixels, **_):
     width = pixels.shape[1]
     return [{"text": f"BA{width}AB", "region": "Slovakia", "region_conf": .999,
-             "conf": .45 if width == 802 else .999, "det_conf": .99, "area": 3000,
+             "conf": .45 if width == 808 else .999, "det_conf": .99, "area": 3000,
              "bbox": [.41, .61, .59, .66]}]
 
 
 def car(image, *args, **kwargs):
-    if image.width == 803:
+    if image.width == 812:
         return {"make": "", "model": "", "confidence": 0.0, "alternatives": []}
     return {"make": "Škoda", "model": "Fabia", "confidence": .99, "source": "vehicle"}
 
@@ -114,10 +116,10 @@ def exercise(origin, gallery, folder, config, mode):
         assert len(gallery.received) == 2
         assert get("config")["upload"]["auto_submit"] is False and original == config.read_bytes()
         rows = {r["plate"]: r for r in get("photos")["rows"]}
-        assert set(rows) == {"BA800AB", "BA801AB", "BA802AB", "BA803AB", "BA804AB"}
+        assert set(rows) == {"BA800AB", "BA804AB", "BA808AB", "BA812AB", "BA816AB"}
         assert rows["BA800AB"]["upload_status"] == "queued"
-        assert {r["plate"] for r in get("photos?view=held")["rows"]} == {"BA802AB", "BA803AB"}
-        for key in ("BA802AB", "BA803AB"):
+        assert {r["plate"] for r in get("photos?view=held")["rows"]} == {"BA808AB", "BA812AB"}
+        for key in ("BA808AB", "BA812AB"):
             assert rows[key]["review"] == "pending" and rows[key]["upload_status"] == "none", rows[key]
         sent = set()
         for path, fields, auto_submit in gallery.received:
@@ -125,32 +127,30 @@ def exercise(origin, gallery, folder, config, mode):
             key = (fields["region"] + fields["digit"] + fields["let2"]).decode()
             sent.add(key)
             assert fields["markaavto"] == b"11" and fields["model"] == b"22"
-            assert hashlib.sha256(fields["filename"]).hexdigest() == rows[key]["sha256"]
+            assert fields["filename"] == Path(rows[key]["src_path"]).read_bytes()  # Vyhovujúca fotka sa nemení.
             assert rows[key]["review"] == "ok" and rows[key]["upload_status"] == "done"
-        assert sent == {"BA801AB", "BA804AB"}, sent
+        assert sent == {"BA804AB", "BA816AB"}, sent
 
 
 def main():
     mode = "ai" if "--ai" in sys.argv else "local"
-    with tempfile.TemporaryDirectory(prefix="plates-batch-") as tmp, ExitStack() as cleanup:
-        root = Path(tmp)
+    config = Path(os.environ["PLATESMANIA_CONFIG"])
+    root = config.parent
+    with ExitStack() as cleanup:
+        cleanup.callback(shutil.rmtree, root, ignore_errors=True)
         folder = root / "výber"
         (folder / "nested").mkdir(parents=True)
-        for width in range(800, 805):
-            dest = root if width == 800 else folder / "nested" if width == 804 else folder
-            pixels = np.random.default_rng(width).integers(0, 256, (600, width, 3), dtype=np.uint8)
-            exif = Image.Exif()
-            exif[306] = f"2026:03:08 10:00:0{width - 800}"
-            Image.fromarray(pixels).save(dest / f"{width}.jpg", exif=exif)
+        for width in range(800, 820, 4):
+            dest = root if width == 800 else folder / "nested" if width == 816 else folder
+            picture(dest / f"{width}.jpg", (width, width * 3 // 4), width // 4, f"2026:03:08 10:00:{width - 800:02}", (48.377, 17.587))
 
         gallery = cleanup.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Gallery))
         target = f"http://127.0.0.1:{gallery.server_port}"
-        config = root / "config.json"
-        config.write_text(json.dumps({"data_dir": str(root), "upload": {
-            "base_url": target, "auto_submit": False, "min_interval_s": 0,
+        config.write_text(json.dumps({"config_version": 2, "data_dir": str(root), "upload": {
+            "base_url": target, "auto_submit": False, "auto_accepted": "2027-01-01", "min_interval_s": 0,
             "headless": True, "submit_timeout_s": 3}}), encoding="utf-8")
-        cleanup.enter_context(patch.dict(os.environ, PLATESMANIA_CONFIG=str(config)))
         from app.config import CONFIG_PATH, cfg
+        cfg.load()
         if CONFIG_PATH != config or cfg.data_dir != root or cfg["upload"]["base_url"] != target:
             raise RuntimeError("Test vyžaduje samostatnú konfiguráciu a lokálnu galériu.")
         from app import db, recognize, vehicle, lmstudio

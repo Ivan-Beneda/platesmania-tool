@@ -2,20 +2,16 @@
 from __future__ import annotations
 
 import csv
-import io
 import os
 import re
-import shutil
 import tempfile
 import unicodedata
 from itertools import count
 from pathlib import Path
 
-from PIL import Image, ImageOps
-
-from . import countries, db
-from . import scanner  # noqa: F401  (HEIC)
+from . import countries, db, plates, rules
 from .config import cfg
+from .photo import limits, needs_convert, prepare  # noqa: F401 - needs_convert používajú testy a nahrávač
 from .values import photo_values, render
 
 _BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -62,71 +58,20 @@ def set_description(path: str, desc: str) -> bool:
         return False
 
 
-def save_jpeg(src: str, dst: str, max_bytes: int, quality: int = 92, max_side: int = 0) -> None:
-    if Path(dst).exists() and os.path.samefile(src, dst):
-        raise ValueError("Cieľ je zhodný s originálom.")
-    with Image.open(src) as im:
-        exif = im.getexif()
-        im = ImageOps.exif_transpose(im)
-        if im.mode != "RGB":
-            im = im.convert("RGB")
-        if max_side and max(im.size) > max_side:
-            im.thumbnail((max_side, max_side), Image.LANCZOS)
-        if 0x0112 in exif:
-            exif[0x0112] = 1
-        try:
-            exif_bytes = exif.tobytes()
-        except Exception:  # noqa: BLE001
-            exif_bytes = b""
-        q = quality
-        while True:
-            buf = io.BytesIO()
-            im.save(buf, "JPEG", quality=q, optimize=True, exif=exif_bytes)
-            if buf.tell() <= max_bytes:
-                break
-            if q > 78:
-                q -= 6
-            else:
-                w, h = im.size
-                if max(w, h) < 800:
-                    raise ValueError("Fotka sa nezmestí do nastaveného limitu veľkosti.")
-                im = im.resize((max(1, int(w * 0.85)), max(1, int(h * 0.85))), Image.LANCZOS)
-    Path(dst).write_bytes(buf.getvalue())
-
-
-def needs_convert(path: str) -> bool:
-    ext = Path(path).suffix.lower()
-    max_bytes = int(float(cfg["max_upload_mb"]) * 1024 * 1024)
-    if ext not in (".jpg", ".jpeg") or os.path.getsize(path) > max_bytes:
-        return True
-    max_side = int(cfg.get("max_side_px") or 0)
-    if max_side:
-        with Image.open(path) as im:
-            return max(im.size) > max_side
-    return False
-
-
 def make_copy(row: dict, dst: Path, desc: str | None = None) -> bool:
-    src = row["src_path"]
-    if dst.exists() and os.path.samefile(src, dst):
+    if dst.exists() and os.path.samefile(row["src_path"], dst):
         raise ValueError("Cieľ je zhodný s originálom.")
     if desc is None:
         desc = photo_values(row)["description"]
-    max_bytes = int(float(cfg["max_upload_mb"]) * 1024 * 1024)
-    quality, max_side = int(cfg["jpeg_quality"]), int(cfg.get("max_side_px") or 0)
+    max_bytes = limits()[0]
     # Pracuj v cieľovom priečinku na dočasnej kópii. Ani pri chybe
     # prepočtu alebo zápisu EXIF neprepíš už hotovú fotku.
     with tempfile.TemporaryDirectory(dir=dst.parent) as tmp:
         image = Path(tmp) / "foto.jpg"
-        if needs_convert(src):
-            save_jpeg(src, str(image), max_bytes, quality, max_side)
-        else:
-            shutil.copyfile(src, image)
-        size = image.stat().st_size
+        size = image.write_bytes(prepare(row))
         written = set_description(str(image), desc)
         if image.stat().st_size > max_bytes:
-            reserve = image.stat().st_size - size + 512
-            save_jpeg(src, str(image), max_bytes - reserve, quality, max_side)
+            image.write_bytes(prepare(row, reserve=image.stat().st_size - size + 512))
             written = set_description(str(image), desc)
             if image.stat().st_size > max_bytes:
                 raise ValueError("Fotka s popisom presahuje nastavený limit veľkosti.")
@@ -204,10 +149,13 @@ def _write_csv(report: Path, csv_rows: list) -> None:
     with report.open("w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(["id", "subor", "original", "spz", "krajina", "krajina_nazov", "vyrobca", "model", "datum",
-                    "miesto", "region", "lat", "lon", "popis", "duplicita", "duplicita_k"])
+                    "miesto", "region", "lat", "lon", "popis", "duplicita", "duplicita_k", "typ_spz", "generacia", "stitky",
+                    "platesmania"])
         for row, dst in csv_rows:
             w.writerow([row["id"], str(dst), row["src_path"], row.get("plate") or "", row.get("plate_country") or "",
                         countries.name_sk(row.get("plate_country")), row.get("make") or "", row.get("model") or "",
                         row.get("taken_at") or "", row.get("place") or "", row.get("region") or "",
                         row.get("lat"), row.get("lon"), row.get("description") or "",
-                        row.get("dup_kind") or "", row.get("dup_of") or ""])
+                        row.get("dup_kind") or "", row.get("dup_of") or "", plates.KINDS[rules.plate_kind(row)],
+                        row.get("generation") or "", ", ".join(rules._json(row.get("tags")) or []),
+                        row.get("upload_url") or ""])

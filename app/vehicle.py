@@ -6,7 +6,9 @@ Skóre vyjadruje istotu v rámci katalógu, nie overenú presnosť na nových fo
 from __future__ import annotations
 
 import json
+import re
 import threading
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -30,6 +32,24 @@ def status() -> dict:
     error = "Chýbajú modely vozidiel. Spustite uv run --script tools/install_vehicle.py." if missing else _error
     return {"ready": not error, "device": _device or "auto", "model": "SigLIP 2 + ConvNeXt",
             "classes": 574, "error": error, "missing": missing}
+
+
+def key(value) -> str:
+    """Porovnanie názvov bez diakritiky, medzier a pomlčiek."""
+    text = unicodedata.normalize("NFKD", value or "").casefold()
+    return re.sub("[^a-z0-9]", "", text)
+
+
+@lru_cache(maxsize=1)
+def _catalog() -> frozenset[tuple[str, str]]:
+    path = _ROOT / "vehicles.txt"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    return frozenset((key(make), key(model)) for make, *models in (line.split("|") for line in lines) for model in models)
+
+
+def known(make: str, model: str) -> bool:
+    """Pozná lokálny katalóg tento model? Pri neznámom nemôže posúdiť odpoveď AI."""
+    return (key(make), key(model)) in _catalog()
 
 
 @lru_cache(maxsize=1)

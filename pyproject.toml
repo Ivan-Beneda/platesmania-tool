@@ -1,6 +1,6 @@
 [project]
 name = "platesmania-tool"
-version = "1.0.0"
+version = "1.1.0"
 description = "Hromadné rozpoznávanie ŠPZ a nahrávanie fotiek na PlatesMania"
 readme = "README.md"
 requires-python = ">=3.12"

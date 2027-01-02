@@ -32,3 +32,5 @@ __pycache__/
 !/data/models/vehicles.txt
 !/data/models/MODELS.md
 !/data/models/LICENSE-APACHE-2.0.txt
+!/data/models/LICENSE-MIT-YuNet.txt
+!/data/models/face_detection_yunet_2023mar.onnx

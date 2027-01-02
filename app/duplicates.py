@@ -1,74 +1,62 @@
 """Hľadanie duplicít – iba OZNAČUJE, nikdy nič nemaže."""
 from __future__ import annotations
 
+from collections import Counter
+
 import numpy as np
 
 from . import db
 from .config import cfg
 
 
-def find(job) -> None:
-    thr = int(cfg["duplicates"]["phash_threshold"])
-    c = db.conn()
-    rows = db.q("""SELECT id, sha256, phash, plate, plate_country, review FROM photos
-                   WHERE sha256 IS NOT NULL
+def mark(check=lambda: None) -> Counter:
+    """Označí duplicity v celej knižnici a vráti ich počty podľa druhu. Zapisuje iba zmeny."""
+    threshold = int(cfg["duplicates"]["phash_threshold"])
+    rows = db.q("""SELECT id, sha256, phash, plate, plate_country, review, dup_of, dup_kind FROM photos
+                   WHERE sha256 IS NOT NULL OR dup_of IS NOT NULL
                    ORDER BY upload_status='done' DESC, review='ok' DESC, review='skip', id""")
-    job.total = len(rows)
-    job.message = "Hľadám presné duplicity…"
-    root: dict[int, int] = {}
-    kind: dict[int, str] = {}
+    found: dict[int, tuple[int, str]] = {}
 
-    first_by_sha: dict[str, int] = {}
+    first: dict = {}
     for r in rows:
-        o = first_by_sha.get(r["sha256"])
-        if o is None:
-            first_by_sha[r["sha256"]] = r["id"]
-        else:
-            root[r["id"]] = o
-            kind[r["id"]] = "exact"
+        if r["sha256"] and first.setdefault(r["sha256"], r["id"]) != r["id"]:
+            found[r["id"]] = first[r["sha256"]], "exact"
 
-    job.message = "Hľadám podobné fotky (perceptuálny hash)…"
-    cand = [r for r in rows if r["id"] not in root and r["phash"]]
-    if thr > 0 and cand:
-        ids = np.array([r["id"] for r in cand], dtype=np.int64)
+    cand = [r for r in rows if r["sha256"] and r["phash"] and r["id"] not in found]
+    if threshold > 0 and cand:
         hashes = np.array([int(r["phash"], 16) for r in cand], dtype=np.uint64)
         taken = np.zeros(len(cand), dtype=bool)
-        for i in range(len(cand)):
+        for i, r in enumerate(cand):
             if i % 200 == 0:
-                job.done = i
-                job.check()
+                check()
             if taken[i]:
                 continue
-            d = np.bitwise_count(hashes[i + 1:] ^ hashes[i])
-            hit = np.nonzero((d <= thr) & ~taken[i + 1:])[0] + i + 1
-            for j in hit:
+            near = np.nonzero(np.bitwise_count(hashes[i + 1:] ^ hashes[i]) <= threshold)[0] + i + 1
+            for j in near[~taken[near]]:
                 taken[j] = True
-                root[int(ids[j])] = int(ids[i])
-                kind[int(ids[j])] = "similar"
+                found[cand[j]["id"]] = r["id"], "similar"
 
     if cfg["duplicates"].get("flag_same_plate", True):
-        job.message = "Hľadám rovnaké ŠPZ na viacerých fotkách…"
-        first_plate: dict[tuple[str, str], int] = {}
+        first = {}
         for r in rows:
-            p = (r["plate"] or "").strip()
-            if not p or r["id"] in root or r["review"] == "skip":
+            plate = (r["plate"] or "").strip().upper()
+            if not plate or not r["sha256"] or r["id"] in found or r["review"] == "skip":
                 continue
-            key = ((r["plate_country"] or "").upper(), p.upper())
-            o = first_plate.get(key)
-            if o is None:
-                first_plate[key] = r["id"]
-            else:
-                root[r["id"]] = o
-                kind[r["id"]] = "same_plate"
+            other = first.setdefault(((r["plate_country"] or "").upper(), plate), r["id"])
+            if other != r["id"]:
+                found[r["id"]] = other, "same_plate"
 
-    job.check()
-    # Až hotový výsledok nahradí predošlé označenia, v jedinej transakcii.
-    with c:
-        c.execute("UPDATE photos SET dup_of=NULL, dup_kind=NULL WHERE dup_of IS NOT NULL OR dup_kind IS NOT NULL")
-        c.executemany("UPDATE photos SET dup_of=?, dup_kind=? WHERE id=?",
-                      [(o, kind[i], i) for i, o in root.items()])
-    job.done = job.total
-    n_exact = sum(1 for k in kind.values() if k == "exact")
-    n_sim = sum(1 for k in kind.values() if k == "similar")
-    n_pl = sum(1 for k in kind.values() if k == "same_plate")
-    job.message = f"Hotovo: {n_exact} presných, {n_sim} podobných, {n_pl} s rovnakou ŠPZ. Originály ostali nedotknuté."
+    check()
+    changes = [(*found.get(r["id"], (None, None)), r["id"]) for r in rows
+               if (r["dup_of"], r["dup_kind"]) != found.get(r["id"], (None, None))]
+    if changes:
+        with db.conn() as c:
+            c.executemany("UPDATE photos SET dup_of=?, dup_kind=? WHERE id=?", changes)
+    return Counter(kind for _, kind in found.values())
+
+
+def find(job) -> None:
+    job.message = "Hľadám duplicity…"
+    n = mark(job.check)
+    job.message = (f"Hotovo: {n['exact']} presných, {n['similar']} podobných, {n['same_plate']} s rovnakou ŠPZ. "
+                   "Originály ostali nedotknuté.")

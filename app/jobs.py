@@ -22,6 +22,7 @@ class Job:
         self.phase = ""
         self.result: dict = {}
         self.publishing = False
+        self.pending: set[int] = set()  # fotky, ktoré úloha ešte len spracuje, sa zatiaľ nedajú upraviť
         self.started = time.time()
         self.finished: float | None = None
         self._cancel = False
@@ -58,6 +59,13 @@ class JobManager:
     def busy(self) -> bool:
         return self.current is not None and self.current.state == "running"
 
+    def waits(self, pid: int) -> bool:
+        """Fotku bežiaca úloha ešte len spracuje. Dovtedy sa neupravuje ani neodosiela."""
+        return self.busy() and pid in self.current.pending
+
+    def waiting(self) -> set[int]:
+        return self.current.pending.copy() if self.busy() else set()
+
     def start(self, name: str, fn, *args, **kwargs) -> bool:
         with self._lock:
             if self.busy():
@@ -72,7 +80,7 @@ class JobManager:
                 job.state = "done"
             except Cancelled:
                 job.state = "cancelled"
-                job.message = "Zrušené používateľom"
+                job.message = "Zastavené." + (f" Hotové {job.done} z {job.total}." if job.total else "")
             except Exception as e:  # noqa: BLE001
                 job.state = "error"
                 job.error = f"{e}\n{traceback.format_exc()}"

@@ -1,4 +1,4 @@
-﻿"""Lokálny test reálnych modelov. Všetky zápisy smerujú do dočasného priečinka."""
+"""Lokálny test reálnych modelov. Všetky zápisy smerujú do dočasného priečinka."""
 
 import copy
 import shutil
@@ -12,7 +12,7 @@ import piexif
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app import db, duplicates, exporter, recognize, scanner
+from app import automation, db, exporter, scanner
 from app.config import DEFAULTS, cfg
 from app.jobs import Job
 
@@ -24,14 +24,14 @@ def example(folder):
             raise ValueError("Priečinok neobsahuje fotky.")
         with Image.open(paths[0]) as source:
             return source.convert("RGB")
-    image = Image.new("RGB", (800, 400), "#888")
+    image = Image.new("RGB", (800, 600), "#888")
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((145, 140, 655, 268), 12, fill="white", outline="black", width=7)
+    draw.rounded_rectangle((145, 240, 655, 368), 12, fill="white", outline="black", width=7)
     try:
         font = ImageFont.truetype("arialbd.ttf", 80)
     except OSError:
         font = ImageFont.truetype("DejaVuSans-Bold.ttf", 80)
-    draw.text((400, 200), "BA123AB", font=font, anchor="mm", fill="black")
+    draw.text((400, 300), "BA123AB", font=font, anchor="mm", fill="black")
     return image
 
 
@@ -49,10 +49,10 @@ def run(root, folder=None):
     image.resize((max(1, image.width * 2 // 3), max(1, image.height * 2 // 3))).save(nested / "menšia.png")
     before = original.read_bytes()
     db.init()
-    for fn, args in [(scanner.scan, (str(root),)), (recognize.analyze, ()), (duplicates.find, ()), (exporter.export, ())]:
+    for fn, args in [(automation.run, ("local", None, str(root))), (exporter.export, ())]:
         job = Job(fn.__name__)
         fn(job, *args)
-        print(job.message)
+        print(job.message, *job.result.get("warnings", []))
     assert db.stats()["analyzed"] == 3
     assert db.get(2)["dup_kind"] == "exact"
     photo = db.get(1)
