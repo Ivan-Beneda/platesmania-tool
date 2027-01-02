@@ -8,7 +8,9 @@ Miestna aplikácia pre Windows, ktorá z vašich fotiek áut prečíta ŠPZ, roz
 2. Nabudúce použite ikonu **PlatesMania Tool**. Aplikácia sa otvorí v prehliadači na [miestnej adrese](http://127.0.0.1:8765/).
 3. Zatvorenie karty aplikáciu nevypne. Použite **Nastavenia → Ukončiť aplikáciu**.
 
-Zdrojovú verziu spustíte súborom `start.bat`. Ak po aktualizácii ešte beží staršia verzia, pri spustení sa ukončí sama. Databáza a nastavenia zostanú zachované. Databáza z verzie 1.0 sa pri prvom spustení doplní sama a jej kópia zostane v `data/photos-pred-1.1.db`.
+**Aktualizácia.** Ukončite spustenú aplikáciu a otvorte nový inštalátor. Knižnica, nastavenia aj prihlásenie zostanú zachované. Databáza z verzie 1.0 sa pri prvom spustení doplní sama a jej kópia zostane v `data/photos-pred-1.1.db`. Čo sa zmenilo, nájdete v [zozname zmien](CHANGELOG.md).
+
+**Zdrojová verzia** sa spúšťa súborom `start.bat` a má vlastnú knižnicu. Ak po aktualizácii ešte beží staršia verzia, pri spustení sa ukončí sama.
 
 ## Ako sa používa
 
@@ -76,7 +78,7 @@ Pri prenose zdrojovej verzie ponechajte všetky súbory z Gitu a [modely](data/m
 
 ## Údaje a súkromie
 
-Všetko zostáva vo vašom počítači. Na internet sa odošle iba fotka, ktorú nahráte.
+Všetko zostáva vo vašom počítači. Na internet sa odošle iba fotka, ktorú nahráte. Nainštalovaná aplikácia má údaje v priečinku `%LOCALAPPDATA%\Programs\PlatesManiaTool`, zdrojová verzia vo svojom:
 
 - `data/photos.db` – knižnica, stav fotiek a naučené údaje
 - `data/browser-profile` – prihlásenie v okne na nahrávanie
